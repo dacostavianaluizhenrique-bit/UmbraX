@@ -22,7 +22,7 @@
 -- so it needs NO file on your phone and NO autoexec folder. Host UmbraX.lua in a repo, hit its Raw
 -- button, paste that URL below. Leave "" to disable.
 --   UMBRA_SCRIPT_URL = "https://raw.githubusercontent.com/YOURNAME/YOURREPO/main/UmbraX.lua"
-UMBRA_SCRIPT_URL = UMBRA_SCRIPT_URL or "YOUR_SCRIPT_URL_HERE"
+UMBRA_SCRIPT_URL = UMBRA_SCRIPT_URL or "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX.lua"
 -- ============================================================================
 
 local Players = game:GetService("Players")
@@ -8293,7 +8293,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.24",
+		version = "v18.25",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9868,7 +9868,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.24",
+		version = "v18.25",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
