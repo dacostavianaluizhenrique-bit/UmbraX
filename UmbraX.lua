@@ -49,14 +49,20 @@ do
 	g.__umbraBootPlace = game.PlaceId
 end
 local UMBRA_RAW = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX.lua"
+-- transient resume markers, one self-destructing flat file per feature: armed ONLY when a hop is
+-- actually pending, deleted on the boot that confirms the feature's worker came back running
+UMBRA_RESUME_TRAIN = UMBRA_RESUME_TRAIN or "UmbraX_at.txt"
+UMBRA_RESUME_CHARGE = UMBRA_RESUME_CHARGE or "UmbraX_ac.txt"
 -- The teleport re-exec does NOT reliably inherit getgenv or the disk file on this executor, so the
--- Auto Train state is carried INSIDE the queued payload string itself. Every queue call overwrites
--- getgenv.__umbraAutoTrainWanted; a single deferred load reads the final value after all queued
--- payloads have run, so the newest state wins and we never double-build.
-local function umbraBuildPayload(state)
+-- feature state is carried INSIDE the queued payload string itself. Every queue call overwrites
+-- getgenv.__umbraAutoTrainWanted / __umbraAutoChargeWanted; a single deferred load reads the final
+-- values after all queued payloads have run, so the newest state wins and we never double-build.
+local function umbraBuildPayload(state, chargeState)
 	local sv = state and "true" or "false"
+	local cv = chargeState and "true" or "false"
 	return table.concat({
 		"getgenv().__umbraAutoTrainWanted = " .. sv,
+		"getgenv().__umbraAutoChargeWanted = " .. cv,
 		"if not getgenv().__umbraLoadPending then",
 		"  getgenv().__umbraLoadPending = true",
 		"  local dl = (task and task.delay) or spawn or task.spawn",
@@ -71,9 +77,11 @@ function UmbraQueueResume(state)
 	if not queueteleport_func then
 		return
 	end
+	local charge = (Fight and Fight.rechargeOn) and true or false
 	pcall(function()
-		queueteleport_func(umbraBuildPayload(state))
-		print("[UmbraX] autoload payload re-queued with autotrain=" .. tostring(state and true or false))
+		queueteleport_func(umbraBuildPayload(state, charge))
+		print("[UmbraX] autoload payload re-queued with autotrain=" .. tostring(state and true or false)
+			.. " autocharge=" .. tostring(charge))
 	end)
 end
 local function umbraArmRejoin(lp)
@@ -82,7 +90,7 @@ local function umbraArmRejoin(lp)
 	end
 	-- queue at boot with the CURRENT (restored) state, then re-arm on every teleport
 	pcall(function()
-		queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn))
+		queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn, Fight and Fight.rechargeOn))
 		print("[UmbraX] autoload payload queued at boot")
 	end)
 	if not lp then
@@ -93,11 +101,14 @@ local function umbraArmRejoin(lp)
 			if KeepInfYield and (not TeleportCheck) then
 				TeleportCheck = true
 				pcall(function()
-					queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn))
-					-- a teleport is happening: if auto-train is on, drop the transient marker so the
-					-- landing server resumes it (UmbraArmResume is defined later; it exists by now)
+					queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn, Fight and Fight.rechargeOn))
+					-- a teleport is happening: arm the transient marker for each feature that is on, so
+					-- the landing server resumes it (UmbraArmResume is defined later; it exists by now)
 					if Fight and Fight.autoTrainOn and type(UmbraArmResume) == "function" then
 						UmbraArmResume()
+					end
+					if Fight and Fight.rechargeOn and type(UmbraArmResume) == "function" then
+						UmbraArmResume(UMBRA_RESUME_CHARGE)
 					end
 					print("[UmbraX] autoload payload re-queued on OnTeleport")
 				end)
@@ -8221,29 +8232,30 @@ end
 
 local SETTINGS_FILE = "UmbraX/settings.txt"
 local SETTINGS_FILE2 = "UmbraX_settings.txt"
--- TRANSIENT auto-train resume marker: created ONLY when a hop is pending, DELETED the moment a reloaded
--- instance confirms it came back with Auto Train on. One flat file, self-destructs, never piles up.
-local RESUME_FILE = "UmbraX_at.txt"
-function UmbraArmResume()
+-- TRANSIENT resume markers (train = UmbraX_at.txt, charge = UmbraX_ac.txt): created ONLY when a hop is
+-- pending, DELETED the moment a reloaded instance confirms the feature's worker came back running.
+-- One flat file each, self-destructs, never piles up.
+function UmbraArmResume(file)
 	pcall(function()
-		writefile(RESUME_FILE, "1")
+		writefile(file or UMBRA_RESUME_TRAIN, "1")
 	end)
 end
-function UmbraClearResume()
+function UmbraClearResume(file)
+	local path = file or UMBRA_RESUME_TRAIN
 	pcall(function()
-		if delfile and isfile and isfile(RESUME_FILE) then
-			delfile(RESUME_FILE)
+		if delfile and isfile and isfile(path) then
+			delfile(path)
 		end
 	end)
 	-- if delfile is unavailable, neutralize so a stale marker can never wrongly resume
 	pcall(function()
-		if isfile and isfile(RESUME_FILE) then
-			writefile(RESUME_FILE, "0")
+		if isfile and isfile(path) then
+			writefile(path, "0")
 		end
 	end)
 end
-function UmbraReadResume()
-	local ok, t = pcall(readfile, RESUME_FILE)
+function UmbraReadResume(file)
+	local ok, t = pcall(readfile, file or UMBRA_RESUME_TRAIN)
 	return ok and t == "1"
 end
 
@@ -8411,6 +8423,25 @@ pcall(function()
 		Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
 	end
 end)
+-- AUTO CHARGE resume: same transient-marker-first logic as Auto Train (marker survives the hop, the
+-- getgenv payload flag is only a same-VM backup). Cleared at build-end once the ac worker is running.
+pcall(function()
+	local resumed = false
+	if UmbraReadResume(UMBRA_RESUME_CHARGE) then
+		Fight.rechargeOn = true
+		resumed = true
+		print("[UmbraX] resume marker found -> autocharge=true (will clear once loop runs)")
+	end
+	if not resumed then
+		local okG, g = pcall(function() return getgenv() end)
+		if okG and type(g) == "table" and g.__umbraAutoChargeWanted == true then
+			Fight.rechargeOn = true
+			resumed = true
+			print("[UmbraX] resume signal found -> autocharge=true")
+		end
+	end
+	Fight.bootChargePersist = resumed and "true" or tostring(Fight.rechargeOn)
+end)
 
 -- sound + cross-server relaunch: both are probed, never assumed, and both say what they found
 Splash.step(64, "probing sound + auto-reload")
@@ -8435,7 +8466,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.82",
+		version = "v18.83",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9684,6 +9715,9 @@ function Fight.autoTrainWork(now)
 					-- create the transient resume marker ONLY now (a hop is actually pending); it is
 					-- deleted on the next boot once the worker is confirmed running
 					UmbraArmResume()
+					if Fight.rechargeOn then
+						UmbraArmResume(UMBRA_RESUME_CHARGE)
+					end
 					print(string.format("[auto-train] TELEPORT %s -> place %s", tostring(target), tostring(wantPlace)))
 					task.spawn(function()
 						-- PROVEN by the decompiled UI.Menus.Worlds module: the game travels with
@@ -9933,6 +9967,34 @@ function Fight.setAutoTrain(on)
 	end
 	local okSave, errSave = pcall(UmbraSave)
 	print(string.format("[UmbraX] autotrain=%s saved=%s writeOk=%s err=%s",
+		tostring(on), tostring(okSave), tostring(Fight.saveOk), tostring(errSave)))
+end
+-- ONE authority for the Auto Charge switch: state, worker, resume marker, queued payload and settings
+-- all move together here, so the toggle tap can never leave them disagreeing.
+function Fight.setAutoCharge(on)
+	on = on and true or false
+	Fight.rechargeOn = on
+	if on then
+		-- his tap IS the intent: clearing the internal give-up is the only way back in
+		Fight.giveUp = nil
+		Fight.c.nextTry = 0
+		-- start the machine from THIS (full-identity) thread so the worker is not born on the
+		-- low-identity heartbeat callback thread
+		pcall(Fight.acStart)
+	else
+		pcall(Fight.stopCharge, "toggle off")
+	end
+	-- getgenv is a same-VM backup only (the hop wipes it); the transient DISK marker, armed right
+	-- before each teleport, is the reliable cross-hop signal - same contract as Auto Train.
+	pcall(function()
+		local gg = (type(getgenv) == "function") and getgenv() or _G
+		gg.__umbraAutoChargeWanted = on or nil
+	end)
+	if type(UmbraQueueResume) == "function" then
+		UmbraQueueResume(Fight.autoTrainOn)
+	end
+	local okSave, errSave = pcall(UmbraSave)
+	print(string.format("[UmbraX] autocharge=%s saved=%s writeOk=%s err=%s",
 		tostring(on), tostring(okSave), tostring(Fight.saveOk), tostring(errSave)))
 end
 function Fight.findZenkaiButton()
@@ -10324,13 +10386,10 @@ end
 		tw(chargeRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
 	onTap(chargeClick, function()
-		Fight.rechargeOn = not Fight.rechargeOn
-		local on = Fight.rechargeOn
-		if not on then
-			-- stop on the same tap: release any held C/PowerUp even if the hold state never fully
-			-- engaged, so turning Auto Charge off can never leave the charge button stuck down
-			Fight.stopCharge("toggle off")
-		end
+		local on = not (Fight.rechargeOn and true or false)
+		-- state + worker + resume marker + queued payload + settings all flip in one place, so the
+		-- autoload logic can never disagree with what the switch shows
+		pcall(Fight.setAutoCharge, on)
 		tw(chargeKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
@@ -10338,11 +10397,6 @@ end
 		tw(chargeTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
 		tw(chargeStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		chargeSub.TextColor3 = on and T.text or T.sub
-		if on then
-			-- his click IS the intent: clearing the internal give-up is the only way back in
-			Fight.giveUp = nil
-			Fight.c.nextTry = 0
-		end
 		pcall(Fight.paint)
 	end)
 
@@ -10663,7 +10717,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.82",
+		version = "v18.83",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -10675,6 +10729,9 @@ end
 			Fight.autoZenkaiOn = false
 			Fight.afkKeepAlive = false
 			Fight.partySpamOn = false
+			Fight.rechargeOn = false
+			-- bump the token so the charge worker coroutine exits instead of idling on forever
+			Fight.acToken = (Fight.acToken or 0) + 1
 			pcall(function()
 				Fight.stopCharge("destroyed")
 			end)
@@ -10727,6 +10784,14 @@ end
 		-- stray file is left behind. The next hop re-creates it only when actually needed.
 		if Fight.autoTrainLoop then
 			UmbraClearResume()
+		end
+	end
+	-- if Auto Charge was restored/resumed ON, start its machine from THIS (full-identity) thread now,
+	-- then clear the transient marker the same way Auto Train does once the worker is confirmed up
+	if Fight.rechargeOn then
+		pcall(Fight.acStart)
+		if Fight.acToken ~= nil then
+			UmbraClearResume(UMBRA_RESUME_CHARGE)
 		end
 	end
 	-- anti-AFK: always on while the tool runs, no control - keeps the game's idle clock from ever
