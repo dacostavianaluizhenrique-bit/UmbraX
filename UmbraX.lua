@@ -750,105 +750,100 @@ pcall(function()
 	end)
 end)
 
--- every connection onTap makes to the GLOBAL input service, so a re-exec/destroy can drop them all
-UMBRA_TAP_CONNS = UMBRA_TAP_CONNS or {}
--- one physical touch must act on at most ONE control: min and close sit 4 px apart, so a loose bounds
--- match could fire both (tap - and the window closed instead of minimizing)
-UMBRA_TAP_TAKEN = UMBRA_TAP_TAKEN or setmetatable({}, { __mode = "k" })
--- Delta can report one physical tap as TWO input pairs (touch + emulated mouse). The second pair is a
--- different InputObject and would bypass the per-input guard, so a short GLOBAL debounce is the only
--- thing that stops "tap ball -> restores -> duplicate pair closes it".
-UMBRA_TAP_AT = UMBRA_TAP_AT or -1e9
-local function onTap(btn, fn, maxHold, silent, active)
-	-- A tap = the press began ON this control, ended within 11 px of it, all inside holdLimit
-	-- (default 0.1 s). Armed and fired from the GLOBAL input service, not the button's own signals:
-	-- Delta does not reliably forward InputBegan to GuiObjects, but UIS sees every touch (the drag
-	-- guard above already relies on that). A drag that merely ENDS over a button has its press begin
-	-- elsewhere, so pressIn=false and it can never flip anything.
-	-- `active` (optional) = controls that are HIDDEN still report a rectangle: the full-window ball
-	-- button overlaps every row, and the header buttons overlap the ball. An inactive control must
-	-- never match a press, or the wrong one consumes the tap.
-	local holdLimit = maxHold or 0.4
-	local lastAt = -1e9
-	local function usable()
-		if active then
-			local okA, on = pcall(active)
-			if not okA or not on then
-				return false
+local function onTap(btn, fn, maxHold, silent)
+	-- a row reacts to a TAP, never to the start of a scroll: the action waits for the release, and a
+	-- finger that moved more than 11 px, stayed down longer than maxHold, or dragged the window is a
+	-- drag, not a click. One shared debounce lets whichever pair this device reports fire once.
+	local downAt, downPos, lastAt = nil, nil, -1e9
+	local holdLimit = maxHold or 0.7
+	local function fire(x, y)
+		local now = os.clock()
+		if now - lastAt < 0.3 then
+			return
+		end
+		if SURF_DRAGGED[btn] then
+			downAt, downPos = nil, nil
+			return
+		end
+		if downAt then
+			if now - downAt > holdLimit then
+				downAt, downPos = nil, nil
+				return
+			end
+			if x ~= nil and y ~= nil and downPos then
+				local dx, dy = x - downPos.X, y - downPos.Y
+				if (dx * dx + dy * dy) > 121 then
+					downAt, downPos = nil, nil
+					return
+				end
 			end
 		end
-		return true
-	end
-	local function inside(pos)
-		if not pos then
-			return false
-		end
-		local ok, ap, sz = pcall(function()
-			return btn.AbsolutePosition, btn.AbsoluteSize
-		end)
-		if not ok or not ap or not sz or sz.X <= 0 or sz.Y <= 0 then
-			return false
-		end
-		local eps = 6
-		return pos.X >= ap.X - eps and pos.Y >= ap.Y - eps
-			and pos.X <= ap.X + sz.X + eps and pos.Y <= ap.Y + sz.Y + eps
-	end
-	local pressT, pressP, pressIn = nil, nil, false
-	local c1 = UIS.InputBegan:Connect(function(input)
-		local ut = input.UserInputType
-		if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseButton1 then
-			return
-		end
-		if not usable() then
-			return
-		end
-		pressT = os.clock()
-		pressP = { X = input.Position.X, Y = input.Position.Y }
-		pressIn = inside(pressP)
-	end)
-	local c2 = UIS.InputEnded:Connect(function(input)
-		local ut = input.UserInputType
-		if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseButton1 then
-			return
-		end
-		local t, p0, wasIn = pressT, pressP, pressIn
-		pressT, pressP, pressIn = nil, nil, false
-		if not wasIn or not t or not p0 then
-			return
-		end
-		if not usable() then
-			return
-		end
-		local now = os.clock()
-		if now - t >= holdLimit or now - lastAt < 0.3 then
-			return
-		end
-		if DRAGGED_INPUT[input] then
-			return
-		end
-		local p = { X = input.Position.X, Y = input.Position.Y }
-		local dx, dy = p.X - p0.X, p.Y - p0.Y
-		if (dx * dx + dy * dy) > 121 then
-			return
-		end
-		-- this touch already acted on another control (e.g. min vs close edge) - never double-fire
-		if UMBRA_TAP_TAKEN[input] then
-			return
-		end
-		-- one physical tap acts ONCE, even when the device reports touch + emulated mouse pairs
-		if now - UMBRA_TAP_AT < 0.35 then
-			return
-		end
-		UMBRA_TAP_TAKEN[input] = true
-		UMBRA_TAP_AT = now
 		lastAt = now
+		downAt, downPos = nil, nil
 		if SfxGlobal and SfxGlobal.on and not silent then
 			SfxGlobal.play("boop")
 		end
 		fn()
+	end
+	local function isPointer(input)
+		local ut = input and input.UserInputType
+		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
+	end
+	local pending = 0
+	local function armPress(x, y)
+		downAt = os.clock()
+		lastAt = -1e9
+		downPos = x and { X = x, Y = y } or nil
+		SURF_DRAGGED[btn] = nil
+		pending = pending + 1
+	end
+	pcall(function()
+		btn.InputBegan:Connect(function(input)
+			if not isPointer(input) then
+				return
+			end
+			local p = input.Position
+			armPress(p and p.X or 0, p and p.Y or 0)
+		end)
+		btn.InputChanged:Connect(function(input)
+			local ut = input and input.UserInputType
+			if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			local p = input.Position
+			if downPos and p then
+				local dx, dy = p.X - downPos.X, p.Y - downPos.Y
+				if (dx * dx + dy * dy) > 121 then
+					pending = pending + 1
+				end
+			end
+		end)
+		btn.InputEnded:Connect(function(input)
+			if not isPointer(input) then
+				return
+			end
+			-- this finger moved (a scroll or drag) - never treat it as a click
+			if DRAGGED_INPUT[input] then
+				downAt, downPos = nil, nil
+				pending = pending + 1
+				return
+			end
+			pending = pending + 1
+			local p = input.Position
+			fire(p and p.X or 0, p and p.Y or 0)
+		end)
+		btn.MouseButton1Down:Connect(function(x, y)
+			armPress(x, y)
+		end)
+		btn.MouseButton1Up:Connect(function(x, y)
+			pending = pending + 1
+			fire(x, y)
+		end)
+		btn.MouseButton1Click:Connect(function()
+			pending = pending + 1
+			fire(nil, nil)
+		end)
 	end)
-	UMBRA_TAP_CONNS[#UMBRA_TAP_CONNS + 1] = c1
-	UMBRA_TAP_CONNS[#UMBRA_TAP_CONNS + 1] = c2
 end
 
 local function trunc(s, n)
@@ -1657,9 +1652,7 @@ local function makeWindow(cfg)
 
 	onTap(ballBtn, function()
 		setMin(false)
-	end, 0.5, nil, function()
-		return isMin
-	end)
+	end, 0.5)
 	attachDrag(win, ballBtn)
 
 	local function close()
@@ -1677,12 +1670,8 @@ local function makeWindow(cfg)
 
 	onTap(minBtn, function()
 		setMin(not isMin)
-	end, nil, true, function()
-		return not isMin
-	end)
-	onTap(closeBtn, close, nil, true, function()
-		return not isMin
-	end)
+	end, nil, true)
+	onTap(closeBtn, close, nil, true)
 	attachDrag(win, surface)
 
 	-- entrance: it drops in from slightly below, scales up with a soft overshoot, then the rows fade in
@@ -8511,17 +8500,17 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.90",
+		version = "v18.91",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
 		onClose = function()
 			Dodge.disarm()
 			-- CLOSING THE PANEL MEANS STOPPING EVERYTHING: destroy() kills every worker, disconnects
-			-- the teleport re-arm, clears resume markers and cancels the queued autoload, so a later
-			-- server hop can never revive the script. It destroys this GUI (close() fades first).
+			-- the teleport re-arm, clears resume markers, cancels the queued autoload AND persists all
+			-- automation OFF, so neither a later server hop nor a reload can resume anything.
 			if api and api.destroy then
-				pcall(api.destroy)
+				pcall(api.destroy, { closed = true })
 			end
 		end,
 	})
@@ -10732,23 +10721,16 @@ end
 	}, list)
 
 	api = {
-		version = "v18.90",
+		version = "v18.91",
 	blastTick = function() return Fight.blastTickN or 0 end,
-		destroy = function()
-			-- drop every global tap listener first: after the GUI dies they are pure per-touch cost
-			pcall(function()
-				for i = 1, #UMBRA_TAP_CONNS do
-					pcall(function()
-						UMBRA_TAP_CONNS[i]:Disconnect()
-					end)
-				end
-				UMBRA_TAP_CONNS = {}
-			end)
+		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
 			pcall(Fight.stopBlast)
 			pcall(Fight.stopSmash)
 			pcall(Fight.stopTrainKi)
 			pcall(Fight.stopCombat)
+			-- full auto-train stop: flag off, held key released, sub target cleared
+			pcall(Fight.stopAutoTrain)
 			Fight.autoTrainOn = false
 			Fight.autoZenkaiOn = false
 			Fight.afkKeepAlive = false
@@ -10768,6 +10750,13 @@ end
 			pcall(UmbraClearResume)
 			pcall(UmbraClearResume, UMBRA_RESUME_CHARGE)
 			pcall(UmbraQueueClose)
+			-- CLOSED BY THE X: persist every automation OFF. A reload that slips through (e.g. a hop
+			-- already in flight when he closed) then restores OFF settings instead of resuming training.
+			-- Re-execs (purgePrevious -> destroy()) pass no opts, so their saved toggles survive.
+			if o and o.closed then
+				Fight.blastOn = false
+				pcall(UmbraSave)
+			end
 			pcall(function()
 				Fight.stopCharge("destroyed")
 			end)
