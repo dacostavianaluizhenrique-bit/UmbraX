@@ -750,121 +750,74 @@ pcall(function()
 	end)
 end)
 
+-- every connection onTap makes to the GLOBAL input service, so a re-exec/destroy can drop them all
+UMBRA_TAP_CONNS = UMBRA_TAP_CONNS or {}
 local function onTap(btn, fn, maxHold, silent)
-	-- a row reacts to a TAP, never to the start of a scroll: the action waits for the release, and a
-	-- finger that moved more than 11 px, stayed down 0.1 s or longer, released off the control, or
-	-- dragged the window is a drag, not a click. One shared debounce lets whichever pair this device
-	-- reports fire once.
-	local downAt, downPos, lastAt = nil, nil, -1e9
+	-- A tap = the press began ON this control, ended ON it, all inside holdLimit (default 0.1 s),
+	-- without moving (a scroll/drag). Armed and fired from the GLOBAL input service, not the button's
+	-- own signals: Delta does not reliably forward InputBegan to GuiObjects, but UIS sees every touch
+	-- (the drag guard above already relies on that). A drag that merely ENDS over a button has its
+	-- press begin elsewhere, so pressIn=false and it can never flip anything.
 	local holdLimit = maxHold or 0.1
-	local function fire(x, y)
+	local lastAt = -1e9
+	local function inside(pos)
+		if not pos then
+			return false
+		end
+		local ok, ap, sz = pcall(function()
+			return btn.AbsolutePosition, btn.AbsoluteSize
+		end)
+		if not ok or not ap or not sz or sz.X <= 0 or sz.Y <= 0 then
+			return false
+		end
+		local eps = 6
+		return pos.X >= ap.X - eps and pos.Y >= ap.Y - eps
+			and pos.X <= ap.X + sz.X + eps and pos.Y <= ap.Y + sz.Y + eps
+	end
+	local pressT, pressP, pressIn = nil, nil, false
+	local c1 = UIS.InputBegan:Connect(function(input)
+		local ut = input.UserInputType
+		if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseButton1 then
+			return
+		end
+		pressT = os.clock()
+		pressP = { X = input.Position.X, Y = input.Position.Y }
+		pressIn = inside(pressP)
+	end)
+	local c2 = UIS.InputEnded:Connect(function(input)
+		local ut = input.UserInputType
+		if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseButton1 then
+			return
+		end
+		local t, p0, wasIn = pressT, pressP, pressIn
+		pressT, pressP, pressIn = nil, nil, false
+		if not wasIn or not t or not p0 then
+			return
+		end
 		local now = os.clock()
-		-- A release with NO matching press on THIS control is not a tap. This is exactly the drag
-		-- that began on the window and ended over a button: the button only saw MouseButton1Up/
-		-- Click, never InputBegan/MouseButton1Down, so it must stay untouched.
-		if not downAt then
+		if now - t >= holdLimit or now - lastAt < 0.3 then
 			return
 		end
-		if now - lastAt < 0.3 then
+		if DRAGGED_INPUT[input] then
 			return
 		end
-		if SURF_DRAGGED[btn] then
-			downAt, downPos = nil, nil
+		local p = { X = input.Position.X, Y = input.Position.Y }
+		local dx, dy = p.X - p0.X, p.Y - p0.Y
+		if (dx * dx + dy * dy) > 121 then
 			return
 		end
-		if now - downAt >= holdLimit then
-			downAt, downPos = nil, nil
+		-- the lift must land ON the control too (finger slid off = scroll, not a click)
+		if not inside(p) then
 			return
-		end
-		if x ~= nil and y ~= nil and downPos then
-			local dx, dy = x - downPos.X, y - downPos.Y
-			if (dx * dx + dy * dy) > 121 then
-				downAt, downPos = nil, nil
-				return
-			end
-		end
-		-- the release must land ON the control: a finger that slid off before lifting is a scroll
-		if x ~= nil and y ~= nil then
-			local inBounds = true
-			pcall(function()
-				local ap, sz = btn.AbsolutePosition, btn.AbsoluteSize
-				local eps = 6
-				if sz.X > 0 and sz.Y > 0
-					and (x < ap.X - eps or y < ap.Y - eps or x > ap.X + sz.X + eps or y > ap.Y + sz.Y + eps) then
-					inBounds = false
-				end
-			end)
-			if not inBounds then
-				downAt, downPos = nil, nil
-				return
-			end
 		end
 		lastAt = now
-		downAt, downPos = nil, nil
 		if SfxGlobal and SfxGlobal.on and not silent then
 			SfxGlobal.play("boop")
 		end
 		fn()
-	end
-	local function isPointer(input)
-		local ut = input and input.UserInputType
-		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
-	end
-	local pending = 0
-	local function armPress(x, y)
-		downAt = os.clock()
-		lastAt = -1e9
-		downPos = x and { X = x, Y = y } or nil
-		SURF_DRAGGED[btn] = nil
-		pending = pending + 1
-	end
-	pcall(function()
-		btn.InputBegan:Connect(function(input)
-			if not isPointer(input) then
-				return
-			end
-			local p = input.Position
-			armPress(p and p.X or 0, p and p.Y or 0)
-		end)
-		btn.InputChanged:Connect(function(input)
-			local ut = input and input.UserInputType
-			if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then
-				return
-			end
-			local p = input.Position
-			if downPos and p then
-				local dx, dy = p.X - downPos.X, p.Y - downPos.Y
-				if (dx * dx + dy * dy) > 121 then
-					pending = pending + 1
-				end
-			end
-		end)
-		btn.InputEnded:Connect(function(input)
-			if not isPointer(input) then
-				return
-			end
-			-- this finger moved (a scroll or drag) - never treat it as a click
-			if DRAGGED_INPUT[input] then
-				downAt, downPos = nil, nil
-				pending = pending + 1
-				return
-			end
-			pending = pending + 1
-			local p = input.Position
-			fire(p and p.X or 0, p and p.Y or 0)
-		end)
-		btn.MouseButton1Down:Connect(function(x, y)
-			armPress(x, y)
-		end)
-		btn.MouseButton1Up:Connect(function(x, y)
-			pending = pending + 1
-			fire(x, y)
-		end)
-		btn.MouseButton1Click:Connect(function()
-			pending = pending + 1
-			fire(nil, nil)
-		end)
 	end)
+	UMBRA_TAP_CONNS[#UMBRA_TAP_CONNS + 1] = c1
+	UMBRA_TAP_CONNS[#UMBRA_TAP_CONNS + 1] = c2
 end
 
 local function trunc(s, n)
@@ -8521,7 +8474,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.86",
+		version = "v18.87",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10742,9 +10695,18 @@ end
 	}, list)
 
 	api = {
-		version = "v18.86",
+		version = "v18.87",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
+			-- drop every global tap listener first: after the GUI dies they are pure per-touch cost
+			pcall(function()
+				for i = 1, #UMBRA_TAP_CONNS do
+					pcall(function()
+						UMBRA_TAP_CONNS[i]:Disconnect()
+					end)
+				end
+				UMBRA_TAP_CONNS = {}
+			end)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
 			pcall(Fight.stopBlast)
 			pcall(Fight.stopSmash)
