@@ -63,8 +63,13 @@ UMBRA_RESUME_CHARGE = UMBRA_RESUME_CHARGE or "UmbraX_ac.txt"
 local function umbraBuildPayload(state, chargeState)
 	local sv = state and "true" or "false"
 	local cv = chargeState and "true" or "false"
+	-- EPOCH GATE: every payload carries the time it was built (__umbraBootAtGen); a close stamps
+	-- (__umbraClosedAt). A loader on the landing server loads ONLY if no close is at-or-newer than
+	-- the newest boot intent. This survives queue ordering (boot payload runs before the cancel) and
+	-- stale in-flight payloads, because it compares times instead of a bare flag.
+	local builtAt = math.floor(os.time())
 	return table.concat({
-		"getgenv().__umbraClosed = nil",
+		"getgenv().__umbraBootAtGen = " .. tostring(builtAt),
 		"getgenv().__umbraAutoTrainWanted = " .. sv,
 		"getgenv().__umbraAutoChargeWanted = " .. cv,
 		"if not getgenv().__umbraLoadPending then",
@@ -72,7 +77,12 @@ local function umbraBuildPayload(state, chargeState)
 		"  local dl = (task and task.delay) or spawn or task.spawn",
 		"  dl(0.4, function()",
 		"    getgenv().__umbraLoadPending = nil",
-		"    if not getgenv().__umbraClosed then pcall(function() loadstring(game:HttpGet('" .. UMBRA_RAW .. "', false))() end) end",
+		"    local c, b = getgenv().__umbraClosedAt, getgenv().__umbraBootAtGen",
+		"    if not (c and b and c >= b) then",
+		"      pcall(function() loadstring(game:HttpGet('" .. UMBRA_RAW .. "', false))() end)",
+		"    else",
+		"      print('[UmbraX] hop after close skipped (not reloading)')",
+		"    end",
 		"  end)",
 		"end",
 	}, "\n")
@@ -142,6 +152,7 @@ function UmbraQueueClose()
 		queueteleport_func(table.concat({
 			"getgenv().__umbraAutoTrainWanted = false",
 			"getgenv().__umbraAutoChargeWanted = false",
+			"getgenv().__umbraClosedAt = " .. tostring(math.floor(os.time())),
 			"getgenv().__umbraClosed = true",
 		}, "\n"))
 		print("[UmbraX] autoload payload queued CLOSE (next hop will not reload)")
@@ -1255,10 +1266,11 @@ function Relaunch.report()
 		Relaunch.mode = "url"
 		local payload = string.format(
 			"repeat task.wait() until game:IsLoaded() "
-			.. "if not getgenv().__umbraClosed then "
+			.. "local c,b=getgenv().__umbraClosedAt,getgenv().__umbraBootAtGen "
+			.. "if not (c and b and c>=b) then "
 			.. "local p=game:GetService('Players') repeat task.wait() until p.LocalPlayer "
-			.. "local c,s=pcall(function() return game:HttpGet(%q) end) "
-			.. "if c and type(s)=='string' and #s>500 then local f=(loadstring or load)(s) if f then pcall(f) end end end",
+			.. "local c2,s=pcall(function() return game:HttpGet(%q) end) "
+			.. "if c2 and type(s)=='string' and #s>500 then local f=(loadstring or load)(s) if f then pcall(f) end end end",
 			url)
 		local ok = pcall(qFn, payload)
 		Relaunch.installed = ok
@@ -8509,7 +8521,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.85",
+		version = "v18.86",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10730,7 +10742,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.85",
+		version = "v18.86",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
