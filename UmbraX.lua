@@ -57,7 +57,7 @@ local function umbraBuildPayload()
 	-- proven payload shape (same as the versions that auto-executed): one HttpGet of the
 	-- boot loader, which itself fetches the newest build. Auto Train state comes from the
 	-- instantly-saved settings file inside the main script, so no state is carried here.
-	return "loadstring(game:HttpGet('https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/U7.lua'))()"
+	return "loadstring(game:HttpGet('https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX.lua'))()"
 end
 local function umbraArmRejoin(lp)
 	if not queueteleport_func then
@@ -8393,7 +8393,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.67",
+		version = "v18.68",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10413,7 +10413,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.67",
+		version = "v18.68",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
