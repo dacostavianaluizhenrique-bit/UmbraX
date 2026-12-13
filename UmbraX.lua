@@ -8301,6 +8301,8 @@ function UmbraSave()
 		string.format("blast=%s", tostring(Fight.blastOn and true or false)),
 		string.format("autotrain=%s", tostring(Fight.autoTrainOn and true or false)),
 		string.format("autozenkai=%s", tostring(Fight.autoZenkaiOn and true or false)),
+		string.format("partyspam=%s", tostring(Fight.partySpamOn and true or false)),
+		string.format("ultra=%s", tostring(Dodge.enabled and true or false)),
 	}
 	for k, v in pairs(Fight.cfg or {}) do
 		if type(v) ~= "table" and type(v) ~= "function" then
@@ -8360,6 +8362,13 @@ function UmbraLoad()
 	end
 	if nums.autozenkai == "true" then
 		Fight.autoZenkaiOn = true
+	end
+	if nums.partyspam == "true" then
+		Fight.partySpamOn = true
+	end
+	if nums.ultra == "true" then
+		-- Dodge.arm() needs the world ready: only record the intent here, arm at build-end
+		Dodge.wantOn = true
 	end
 	local d = tonumber(nums.avoidDist)
 	if d and d >= 20 and d <= 300 then
@@ -8500,7 +8509,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.91",
+		version = "v18.92",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -8607,7 +8616,19 @@ local buildOk, buildErr = pcall(function()
 			Dodge.lastCause = nil
 		end
 		toggleSub.TextColor3 = on and T.text or T.sub
+		pcall(UmbraSave)
 	end)
+	-- remember across reloads/hops: restored ON means the switch paints on AND the dodge is armed
+	if Dodge.wantOn then
+		toggleState.on = true
+		pcall(Dodge.arm)
+		knob.Position = UDim2.new(1, -17, 0.5, 0)
+		knob.BackgroundColor3 = Color3.fromRGB(12, 12, 14)
+		track.BackgroundColor3 = Color3.fromRGB(238, 238, 244)
+		trackStroke.Transparency = 0.9
+		toggleSub.Text = "On: dodges attacks"
+		toggleSub.TextColor3 = T.text
+	end
 
 	-- avoid players row (toggle + distance slider)
 	local avoidRow = new("Frame", {
@@ -8674,7 +8695,16 @@ local buildOk, buildErr = pcall(function()
 		tw(avoidTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
 		tw(avoidStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		avoidSub.TextColor3 = on and T.text or T.sub
+		pcall(UmbraSave)
 	end)
+	-- remember across reloads/hops: paint the restored state immediately
+	if Dodge.avoidEnabled then
+		avoidKnob.Position = UDim2.new(1, -17, 0.5, 0)
+		avoidKnob.BackgroundColor3 = Color3.fromRGB(12, 12, 14)
+		avoidTrack.BackgroundColor3 = Color3.fromRGB(238, 238, 244)
+		avoidStroke.Transparency = 0.9
+		avoidSub.TextColor3 = T.text
+	end
 
 	local slider = new("Frame", {
 		Size = UDim2.new(1, -24, 0, 4),
@@ -10487,6 +10517,7 @@ end
 		if blastSub.Parent then
 			blastSub.Text = on and "On: fights back" or "Off"
 		end
+		pcall(UmbraSave)
 	end)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
@@ -10577,6 +10608,8 @@ end
 			-- feature's on/off work; pcall so a slow/throwing teardown can never leave it stuck on.
 			paint(nv)
 			pcall(onToggle, nv)
+			-- remember every switch the moment it moves, not on the 10 s autosave
+			pcall(UmbraSave)
 		end
 		-- plain tap+release, exactly like every other toggle - no keybind/press special-casing
 		onTap(click, toggle)
@@ -10721,7 +10754,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.91",
+		version = "v18.92",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -10750,13 +10783,6 @@ end
 			pcall(UmbraClearResume)
 			pcall(UmbraClearResume, UMBRA_RESUME_CHARGE)
 			pcall(UmbraQueueClose)
-			-- CLOSED BY THE X: persist every automation OFF. A reload that slips through (e.g. a hop
-			-- already in flight when he closed) then restores OFF settings instead of resuming training.
-			-- Re-execs (purgePrevious -> destroy()) pass no opts, so their saved toggles survive.
-			if o and o.closed then
-				Fight.blastOn = false
-				pcall(UmbraSave)
-			end
 			pcall(function()
 				Fight.stopCharge("destroyed")
 			end)
@@ -10767,6 +10793,15 @@ end
 			pcall(function()
 				Dodge.disarm()
 			end)
+			-- CLOSED BY THE X: persist every automation OFF (dodge included, so this save runs after
+			-- disarm). A reload that slips through (e.g. a hop already in flight when he closed) then
+			-- restores OFF settings instead of resuming anything. Re-execs (purgePrevious -> destroy()
+			-- with no opts) skip this, so their saved toggles survive for the new instance.
+			if o and o.closed then
+				Fight.blastOn = false
+				Dodge.avoidEnabled = false
+				pcall(UmbraSave)
+			end
 			pcall(function()
 				if Dodge.stepConn then
 					Dodge.stepConn:Disconnect()
@@ -10818,6 +10853,14 @@ end
 		if Fight.acToken ~= nil then
 			UmbraClearResume(UMBRA_RESUME_CHARGE)
 		end
+	end
+	-- same contract for the beat-driven toggles: their flags are already restored by UmbraLoad and
+	-- the heartbeat beat acts on them; blast just needs its keys re-armed, party spam its loop
+	if Fight.blastOn then
+		pcall(Fight.blastStart)
+	end
+	if Fight.partySpamOn then
+		pcall(Fight.setAutoPartySpam, true)
 	end
 	-- anti-AFK: always on while the tool runs, no control - keeps the game's idle clock from ever
 	-- reaching the 900s AfkTeleportRequest that would hop us out of training
