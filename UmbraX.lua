@@ -9983,6 +9983,9 @@ function Fight.setAutoCharge(on)
 		pcall(Fight.acStart)
 	else
 		pcall(Fight.stopCharge, "toggle off")
+		-- turning off means "do not resume it on the next server": drop the marker now so a stale
+		-- armed file can never revive the charge against the user's last choice
+		pcall(UmbraClearResume, UMBRA_RESUME_CHARGE)
 	end
 	-- getgenv is a same-VM backup only (the hop wipes it); the transient DISK marker, armed right
 	-- before each teleport, is the reliable cross-hop signal - same contract as Auto Train.
