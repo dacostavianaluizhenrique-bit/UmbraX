@@ -467,30 +467,28 @@ function Splash.tick()
 		if not (shown and held and Splash.pct >= 99) then
 			return
 		end
-		-- chime once per SESSION (the chunk re-runs on every hop/rejoin via autoload;
-		-- a per-splash flag would ding again on each re-exec)
+		-- chime on EVERY load (owner wants to hear it): gated only per-splash, not per-session. The old
+		-- getgenv __umbraDinged flag suppressed it across manual re-execs in the same Delta session.
 		if not Splash.chimed then
 			Splash.chimed = true
-			local g = (type(getgenv) == "function") and getgenv() or _G
-			if not g.__umbraDinged then
-				g.__umbraDinged = true
-				pcall(function()
-					local SS = game:GetService("SoundService")
-					if not SS:FindFirstChild("UmbraXDing") then
-						local c = Instance.new("Sound")
-						c.Name = "UmbraXDing"
-						c.SoundId = "rbxassetid://4462044869"
-						c.Volume = 0.6
-						c.Parent = SS
-						c:Play()
-						task.delay(2, function()
-							pcall(function()
-								c:Destroy()
-							end)
-						end)
-					end
+			pcall(function()
+				local SS = game:GetService("SoundService")
+				local old = SS:FindFirstChild("UmbraXDing")
+				if old then
+					old:Destroy()
+				end
+				local c = Instance.new("Sound")
+				c.Name = "UmbraXDing"
+				c.SoundId = "rbxassetid://4462044869"
+				c.Volume = 1
+				c.Parent = SS
+				c:Play()
+				task.delay(2, function()
+					pcall(function()
+						c:Destroy()
+					end)
 				end)
-			end
+			end)
 		end
 		Splash.fade = (Splash.fade or 0) + delta / 0.4
 		Splash.applyAlpha(Splash.fade)
@@ -8437,7 +8435,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.77",
+		version = "v18.78",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10577,7 +10575,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.77",
+		version = "v18.78",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
