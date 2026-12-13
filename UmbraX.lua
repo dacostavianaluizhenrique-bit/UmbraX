@@ -8348,24 +8348,30 @@ pcall(Diag.hookRemotes)
 Splash.step(54, "restoring your settings")
 task.wait(0.03)
 pcall(UmbraLoad)
--- LOCAL resume signal: the teleport payload (built on THIS client only) carries the Auto Train
--- state at the moment of the hop. It wins over the file for Auto Train, then consumes itself.
--- Nobody else's build is touched; a user who left it OFF gets false and starts OFF.
+-- LOCAL resume signal: getgenv.__umbraAutoTrainWanted survives every queue_on_teleport re-exec in
+-- this VM, so auto-train re-arms itself on each hop until the user turns it OFF. It is never cleared
+-- on read (that one-shot bug lost the flag after the first hop). Nobody else's build is touched:
+-- a fresh user who never toggled it has nil and starts OFF.
 pcall(function()
 	local okG, g = pcall(function() return getgenv() end)
 	if not (okG and type(g) == "table") then
 		Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (file only)"
 		return
 	end
-	if g.__umbraResumeAutoTrain ~= nil then
-		Fight.autoTrainOn = (g.__umbraResumeAutoTrain == true)
+	if g.__umbraAutoTrainWanted == true then
+		Fight.autoTrainOn = true
+		Fight.autoTrainNext = 0
+		print("[UmbraX] resume signal from teleport: autotrain=true")
+		Fight.bootPersist = "true (resume signal)"
+	elseif g.__umbraAutoTrainWanted == false then
+		Fight.autoTrainOn = false
+		Fight.bootPersist = "false (resume off)"
+	else
+		-- no in-VM flag: fall back to the disk setting; if disk says ON, seed the flag for later hops
 		if Fight.autoTrainOn then
+			g.__umbraAutoTrainWanted = true
 			Fight.autoTrainNext = 0
 		end
-		print("[UmbraX] resume signal from teleport: autotrain=" .. tostring(Fight.autoTrainOn))
-		Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (resume signal)"
-		g.__umbraResumeAutoTrain = nil
-	else
 		Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
 	end
 end)
@@ -9690,7 +9696,17 @@ function Fight.setAutoTrain(on)
 	else
 		Fight.stopAutoTrain()
 	end
-	-- persist IMMEDIATELY (not on the 10s cadence) and say why if it fails
+	-- persistent resume channel: getgenv survives queue_on_teleport re-exec (same executor VM),
+	-- so the auto-reloaded instance can read this on EVERY hop until the user turns it OFF.
+	pcall(function()
+		local gg = (type(getgenv) == "function") and getgenv() or _G
+		if on then
+			gg.__umbraAutoTrainWanted = true
+		else
+			gg.__umbraAutoTrainWanted = nil
+		end
+	end)
+	-- persist to disk too (fresh-exec fallback), and say why if it fails
 	local okSave, errSave = pcall(UmbraSave)
 	print(string.format("[UmbraX] autotrain=%s saved=%s writeOk=%s err=%s",
 		tostring(on), tostring(okSave), tostring(Fight.saveOk), tostring(errSave)))
