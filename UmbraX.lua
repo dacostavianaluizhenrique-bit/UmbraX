@@ -8132,12 +8132,6 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 		return
 	end
 	Fight.lastBeat = now
-	-- RELIABLE METHOD: run every beat in a task.spawn'd thread. The Heartbeat callback thread lacks the
-	-- capability to touch the game's Instances ("lacking capability Plugin"); a thread spawned from the
-	-- injected script inherits its identity and CAN - that is exactly why the TeleportToWorld require
-	-- worked while the training loops silently died inside their pcalls.
-	task.spawn(function()
-		local _ok, _err = pcall(function()
 	-- a blast loop that died quietly is indistinguishable from a feature that stopped: if the switch is
 	-- on and the loop has not ticked for 3 s, start a fresh one and count the revival
 	-- Auto Blast lives here now: the beat is the only scheduler this client is known to keep running
@@ -8152,9 +8146,6 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 	end
 	if Fight.trainCombatOn then
 		pcall(Fight.combatBeat, now)
-	end
-	if Fight.autoTrainOn then
-		pcall(Fight.autoTrainBeat, now)
 	end
 	if Fight.autoZenkaiOn then
 		pcall(Fight.autoZenkaiBeat, now)
@@ -8192,12 +8183,6 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 	end
 	pcall(Fight.probe, now)
 	pcall(Fight.paint)
-		end)
-		if not _ok and now - (Fight.beatErrAt or 0) > 3 then
-			Fight.beatErrAt = now
-			print("[UmbraX] BEAT ERROR: " .. tostring(_err))
-		end
-	end)
 end)
 
 Diag.onIntent = function(name)
@@ -8428,7 +8413,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.72",
+		version = "v18.73",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9646,7 +9631,7 @@ function Fight.ensureMainMenu()
 	end
 	return umbraMainMenu() ~= nil
 end
-function Fight.autoTrainBeat(now)
+function Fight.autoTrainWork(now)
 	local cfgB = Fight.cfg or {}
 	if not Fight.autoTrainOn then
 		return
@@ -9702,7 +9687,9 @@ function Fight.autoTrainBeat(now)
 			tostring(game.PlaceId), tostring(ws), tostring(cap), tostring(target)))
 	end
 	Fight.autoTrainCur = target
-	Fight.applyAutoTrainTarget(target)
+	if target then
+		Fight.autoTrainPress(target)
+	end
 	if Fight.autoTrainSub and Fight.autoTrainSub.Parent then
 		local ag = umbraStatVal("Agility")
 		local agTxt = ag and ("  ·  agi " .. string.format("%.1fM", ag / 1000000)) or ""
@@ -9712,6 +9699,60 @@ function Fight.autoTrainBeat(now)
 			Fight.autoTrainSub.Text = "training " .. target .. " here" .. agTxt
 		end
 	end
+end
+-- DIRECT training press: fire the target stat's action through the game's own dispatcher, right here in
+-- the worker's spawned thread. The old method set flags and let the Heartbeat beats press them - those
+-- beats ran on the low-identity callback thread and died with "lacking capability Plugin". This does not.
+function Fight.autoTrainPress(target)
+	local cfgB = Fight.cfg or {}
+	local action = (target == "Ki") and "KiBlast" or (target == "Defense") and "DefenseSmash" or "Combat"
+	local key = Fight.controlKey(action)
+	local f, s = Fight.dispatcher()
+	if not f or key == nil then
+		Fight.autoTrainNote = "no dispatcher/key for " .. action
+		return
+	end
+	local ok = pcall(function()
+		f(s, nil, false, {
+			KeyCode = key,
+			IsMobile = true,
+			UserInputState = Enum.UserInputState.Begin,
+		})
+	end)
+	if ok then
+		Fight.autoTrainNote = "pressed " .. action
+		task.delay(cfgB.actHold or 0.05, function()
+			pcall(function()
+				f(s, nil, false, {
+					KeyCode = key,
+					IsMobile = true,
+					UserInputState = Enum.UserInputState.End,
+				})
+			end)
+		end)
+	else
+		Fight.autoTrainNote = "press errored"
+	end
+end
+-- DEDICATED worker loop: one long-lived coroutine at the injected script's identity, independent of the
+-- Heartbeat scheduler. Owns auto-train end to end (decide -> hop or press) so nothing depends on the
+-- callback thread's capability.
+function Fight.startAutoTrainLoop()
+	if Fight.autoTrainLoop then
+		return
+	end
+	Fight.autoTrainLoop = true
+	task.spawn(function()
+		while Fight.autoTrainOn do
+			local ok, err = pcall(Fight.autoTrainWork, os.clock())
+			if not ok and os.clock() - (Fight.autoTrainErrAt or 0) > 3 then
+				Fight.autoTrainErrAt = os.clock()
+				print("[UmbraX] AUTO-TRAIN ERROR: " .. tostring(err))
+			end
+			task.wait((Fight.cfg and Fight.cfg.autoTrainEvery) or 0.4)
+		end
+		Fight.autoTrainLoop = false
+	end)
 end
 function Fight.stopAutoTrain()
 	Fight.autoTrainOn = false
@@ -9727,6 +9768,7 @@ function Fight.setAutoTrain(on)
 	Fight.autoTrainOn = on
 	if on then
 		Fight.autoTrainNext = 0
+		Fight.startAutoTrainLoop()
 	else
 		Fight.stopAutoTrain()
 	end
@@ -10467,7 +10509,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.72",
+		version = "v18.73",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -10522,6 +10564,10 @@ end
 		window = win,
 		toggle = toggleState,
 	}
+	-- if Auto Train was restored/resumed ON, start its dedicated worker now (the functions exist here)
+	if Fight.autoTrainOn then
+		pcall(Fight.startAutoTrainLoop)
+	end
 	genv.UmbraX = api
 	genv.UltraInstinct = nil
 
