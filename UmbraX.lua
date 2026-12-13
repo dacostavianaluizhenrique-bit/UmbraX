@@ -8437,7 +8437,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.76",
+		version = "v18.77",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9784,86 +9784,40 @@ function Fight.startAutoTrainLoop()
 		Fight.autoTrainLoop = false
 	end)
 end
--- DAILY CLAIM (TimedRewards over ByteNetMax). Confirmed from the decompiled lib: a query is called with
--- :invoke(request) and returns the response; a packet is fired with :send(value). The Packets module
--- returns {packets=..., queries=...}. Located by structure (ModuleScript "Packets" under a "TimedRewards"
--- folder) so no hardcoded path breaks across game updates.
-function Fight.timedRewardsNS()
-	if Fight._trNS then
-		return Fight._trNS
-	end
-	local rs = game:GetService("ReplicatedStorage")
-	local mod
-	for _, d in ipairs(rs:GetDescendants()) do
-		if d:IsA("ModuleScript") and d.Name == "Packets" and d.Parent and d.Parent.Name == "TimedRewards" then
-			mod = d
-			break
-		end
-	end
-	if not mod then
-		return nil, "TimedRewards.Packets module not found"
-	end
-	local ok, ns = pcall(require, mod)
-	if not ok or type(ns) ~= "table" then
-		return nil, "require Packets failed: " .. tostring(ns)
-	end
-	Fight._trNS = ns
-	return ns
-end
-function Fight.dailyClaimOnce()
-	local ns, err = Fight.timedRewardsNS()
-	if not ns then
-		return false, err
-	end
-	local q = ns.queries and ns.queries.getTimedRewards
-	local pk = ns.packets and ns.packets.redeemReward
-	if not pk then
-		return false, "redeemReward packet not found"
-	end
-	local rewards
-	if q then
-		local okR, resp = pcall(function()
-			return q:invoke({ msg = "" })
+-- ANTI-AFK BYPASS: the game's AfkHandler resets its idle clock on any UserInputService InputBegan/
+-- InputChanged, then at 900s idle fires AfkTeleportRequest (server-hops you out of training). Instead of
+-- hooking (which crashes on Delta), we simulate a real tap every ~120s so the idle clock never crosses
+-- 300/890/900. touchinterest is Delta's mobile touch simulator; VirtualUser is the fallback.
+function Fight.afkTap()
+	local b = Fight._afkTap
+	if b and b.Parent and type(touchinterest) == "function" then
+		pcall(function()
+			touchinterest(b, nil, 0)
+			task.wait(0.05)
+			touchinterest(b, nil, 1)
 		end)
-		if okR and type(resp) == "table" then
-			rewards = resp.rewards or resp
-		end
+		return true
 	end
-	local claimed, tried = 0, 0
-	local n = (type(rewards) == "table" and #rewards > 0) and #rewards or 5
-	for i = 1, n do
-		tried = tried + 1
-		local okS = pcall(function()
-			pk:send(i)
-		end)
-		if okS then
-			claimed = claimed + 1
-		end
-	end
-	return true, string.format("claimed %d/%d (list=%s)", claimed, tried, rewards and "yes" or "no")
+	local ok = pcall(function()
+		local vu = game:GetService("VirtualUser")
+		vu:CaptureFocus()
+		vu:Button1Down(Vector2.new(1, 1))
+		task.wait(0.05)
+		vu:Button1Up(Vector2.new(1, 1))
+		vu:ReleaseFocus()
+	end)
+	return ok
 end
-function Fight.setAutoDaily(on)
-	on = on and true or false
-	Fight.autoDailyOn = on
-	if on then
-		Fight.autoDailyNext = 0
-		Fight.startAutoDailyLoop()
-	end
-end
-function Fight.startAutoDailyLoop()
-	if Fight.autoDailyLoop then
+function Fight.startAfkKeepAlive()
+	if Fight.afkKeepAlive then
 		return
 	end
-	Fight.autoDailyLoop = true
+	Fight.afkKeepAlive = true
 	task.spawn(function()
-		while Fight.autoDailyOn do
-			local ok, msg = pcall(Fight.dailyClaimOnce)
-			if Fight.autoDailySub and Fight.autoDailySub.Parent then
-				Fight.autoDailySub.Text = ok and tostring(msg) or ("error: " .. tostring(msg))
-			end
-			task.wait((Fight.cfg and Fight.cfg.autoDailyEvery) or 120)
+		while Fight.afkKeepAlive do
+			Fight.afkTap()
+			task.wait((Fight.cfg and Fight.cfg.afkKeepEvery) or 120)
 		end
-		Fight.autoDailyLoop = false
 	end)
 end
 function Fight.stopAutoTrain()
@@ -10508,13 +10462,6 @@ end
 		Fight.zenkaiCheck = nil
 		end, "aura")
 
-	local autoDailySub = addSwitchRow(9, "Auto Daily", "auto-claims timed/daily rewards", function()
-		return Fight.autoDailyOn
-	end, function(on)
-		Fight.setAutoDaily(on)
-	end, "gift")
-	Fight.autoDailySub = autoDailySub
-
 	-- input actions through the proven dispatcher (tap and hold variants)
 	local function dispFire(key, state)
 		local f, s2 = Fight.dispatcher()
@@ -10607,13 +10554,15 @@ end
 	-- transform/technique action rows removed by owner request (not needed now; re-add later from the
 	-- dispatcher helpers Fight.tapKey / Fight.holdKey, which remain).
 
-	addActionRow(10, "Claim Daily Now", "fires redeemReward for every timed reward", function()
-		local ok, msg = pcall(Fight.dailyClaimOnce)
-		print("[UmbraX] daily claim: " .. tostring(ok) .. " " .. tostring(msg))
-		if Fight.autoDailySub and Fight.autoDailySub.Parent then
-			Fight.autoDailySub.Text = ok and tostring(msg) or ("error: " .. tostring(msg))
-		end
-	end, "GO")
+	-- 1x1 off-screen tap target for the anti-AFK keep-alive (touchinterest needs a real GuiObject)
+	Fight._afkTap = new("TextButton", {
+		Size = UDim2.new(0, 1, 0, 1),
+		Position = UDim2.new(0, -5, 0, -5),
+		BackgroundTransparency = 1,
+		Text = "",
+		Active = false,
+		ZIndex = 0,
+	}, gui)
 
 	-- footer
 	new("TextLabel", {
@@ -10628,7 +10577,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.76",
+		version = "v18.77",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -10638,6 +10587,7 @@ end
 			pcall(Fight.stopCombat)
 			Fight.autoTrainOn = false
 			Fight.autoZenkaiOn = false
+			Fight.afkKeepAlive = false
 			pcall(function()
 				Fight.stopCharge("destroyed")
 			end)
@@ -10692,6 +10642,9 @@ end
 			UmbraClearResume()
 		end
 	end
+	-- anti-AFK: always on while the tool runs, no control - keeps the game's idle clock from ever
+	-- reaching the 900s AfkTeleportRequest that would hop us out of training
+	pcall(Fight.startAfkKeepAlive)
 	genv.UmbraX = api
 	genv.UltraInstinct = nil
 
