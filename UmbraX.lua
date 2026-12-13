@@ -47,6 +47,9 @@ do
 	local g = (type(getgenv) == "function") and getgenv() or _G
 	g.__umbraBootAt = os.clock()
 	g.__umbraBootPlace = game.PlaceId
+	-- a fresh boot means the user wants the tool running again: clear any "closed" cancel flag left
+	-- in this VM by a previous panel close, so hop-to-hop autoload works normally again
+	g.__umbraClosed = nil
 end
 local UMBRA_RAW = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX.lua"
 -- transient resume markers, one self-destructing flat file per feature: armed ONLY when a hop is
@@ -61,6 +64,7 @@ local function umbraBuildPayload(state, chargeState)
 	local sv = state and "true" or "false"
 	local cv = chargeState and "true" or "false"
 	return table.concat({
+		"getgenv().__umbraClosed = nil",
 		"getgenv().__umbraAutoTrainWanted = " .. sv,
 		"getgenv().__umbraAutoChargeWanted = " .. cv,
 		"if not getgenv().__umbraLoadPending then",
@@ -68,7 +72,7 @@ local function umbraBuildPayload(state, chargeState)
 		"  local dl = (task and task.delay) or spawn or task.spawn",
 		"  dl(0.4, function()",
 		"    getgenv().__umbraLoadPending = nil",
-		"    pcall(function() loadstring(game:HttpGet('" .. UMBRA_RAW .. "', false))() end)",
+		"    if not getgenv().__umbraClosed then pcall(function() loadstring(game:HttpGet('" .. UMBRA_RAW .. "', false))() end) end",
 		"  end)",
 		"end",
 	}, "\n")
@@ -97,7 +101,7 @@ local function umbraArmRejoin(lp)
 		return
 	end
 	pcall(function()
-		lp.OnTeleport:Connect(function(_State)
+		UMBRA_REJOIN_CONN = lp.OnTeleport:Connect(function(_State)
 			if KeepInfYield and (not TeleportCheck) then
 				TeleportCheck = true
 				pcall(function()
@@ -125,6 +129,23 @@ if queueteleport_func then
 	print("[UmbraX] auto-rejoin ready (boot-queued, settings-driven)")
 else
 	print("[UmbraX] auto-rejoin: no queue_on_teleport on this executor")
+end
+-- PANEL CLOSED = AUTOLOAD CANCELLED. The payload queued at boot is still waiting for the next hop,
+-- and getgenv dies on a hop, so a plain flag here would never reach the landing server. The cancel
+-- must itself ride the queue and run BEFORE the deferred loader reads its flags: it disables every
+-- wanted-state flag and sets __umbraClosed, which the loader checks before loading anything.
+function UmbraQueueClose()
+	if not queueteleport_func then
+		return
+	end
+	pcall(function()
+		queueteleport_func(table.concat({
+			"getgenv().__umbraAutoTrainWanted = false",
+			"getgenv().__umbraAutoChargeWanted = false",
+			"getgenv().__umbraClosed = true",
+		}, "\n"))
+		print("[UmbraX] autoload payload queued CLOSE (next hop will not reload)")
+	end)
 end
 -- ============================================================================
 
@@ -720,10 +741,11 @@ end)
 
 local function onTap(btn, fn, maxHold, silent)
 	-- a row reacts to a TAP, never to the start of a scroll: the action waits for the release, and a
-	-- finger that moved more than 11 px, stayed down longer than maxHold, or dragged the window is a
-	-- drag, not a click. One shared debounce lets whichever pair this device reports fire once.
+	-- finger that moved more than 11 px, stayed down 0.1 s or longer, released off the control, or
+	-- dragged the window is a drag, not a click. One shared debounce lets whichever pair this device
+	-- reports fire once.
 	local downAt, downPos, lastAt = nil, nil, -1e9
-	local holdLimit = maxHold or 0.7
+	local holdLimit = maxHold or 0.1
 	local function fire(x, y)
 		local now = os.clock()
 		if now - lastAt < 0.3 then
@@ -734,13 +756,29 @@ local function onTap(btn, fn, maxHold, silent)
 			return
 		end
 		if downAt then
-			if now - downAt > holdLimit then
+			if now - downAt >= holdLimit then
 				downAt, downPos = nil, nil
 				return
 			end
 			if x ~= nil and y ~= nil and downPos then
 				local dx, dy = x - downPos.X, y - downPos.Y
 				if (dx * dx + dy * dy) > 121 then
+					downAt, downPos = nil, nil
+					return
+				end
+			end
+			-- the release must land ON the control: a finger that slid off before lifting is a scroll
+			if x ~= nil and y ~= nil then
+				local inBounds = true
+				pcall(function()
+					local ap, sz = btn.AbsolutePosition, btn.AbsoluteSize
+					local eps = 6
+					if sz.X > 0 and sz.Y > 0
+						and (x < ap.X - eps or y < ap.Y - eps or x > ap.X + sz.X + eps or y > ap.Y + sz.Y + eps) then
+						inBounds = false
+					end
+				end)
+				if not inBounds then
 					downAt, downPos = nil, nil
 					return
 				end
@@ -1213,9 +1251,10 @@ function Relaunch.report()
 		Relaunch.mode = "url"
 		local payload = string.format(
 			"repeat task.wait() until game:IsLoaded() "
+			.. "if not getgenv().__umbraClosed then "
 			.. "local p=game:GetService('Players') repeat task.wait() until p.LocalPlayer "
 			.. "local c,s=pcall(function() return game:HttpGet(%q) end) "
-			.. "if c and type(s)=='string' and #s>500 then local f=(loadstring or load)(s) if f then pcall(f) end end",
+			.. "if c and type(s)=='string' and #s>500 then local f=(loadstring or load)(s) if f then pcall(f) end end end",
 			url)
 		local ok = pcall(qFn, payload)
 		Relaunch.installed = ok
@@ -8466,12 +8505,18 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.83",
+		version = "v18.84",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
 		onClose = function()
 			Dodge.disarm()
+			-- CLOSING THE PANEL MEANS STOPPING EVERYTHING: destroy() kills every worker, disconnects
+			-- the teleport re-arm, clears resume markers and cancels the queued autoload, so a later
+			-- server hop can never revive the script. It destroys this GUI (close() fades first).
+			if api and api.destroy then
+				pcall(api.destroy)
+			end
 		end,
 	})
 	mainWin = win
@@ -8704,46 +8749,7 @@ local buildOk, buildErr = pcall(function()
 		end
 	end)
 
-	-- diagnostic row
-	local diagRow = rowBase(3)
-	new("TextLabel", {
-		Size = UDim2.new(1, -104, 0, 16),
-		Position = UDim2.new(0, 10, 0, 6),
-		BackgroundTransparency = 1,
-		Font = FONT_MED,
-		Text = "Diagnostic",
-		TextSize = 13,
-		TextColor3 = T.text,
-		TextXAlignment = Enum.TextXAlignment.Left,
-	}, diagRow)
-	new("TextLabel", {
-		Size = UDim2.new(1, -104, 0, 12),
-		Position = UDim2.new(0, 10, 0, 19),
-		BackgroundTransparency = 1,
-		Font = FONT,
-		Text = "capture · others' shots · saves UILogs",
-		TextSize = 10,
-		TextColor3 = T.sub,
-		TextXAlignment = Enum.TextXAlignment.Left,
-	}, diagRow)
-	local openBtn = new("TextButton", {
-		Size = UDim2.fromOffset(86, 32),
-		Position = UDim2.new(1, -12, 0.5, 0),
-		AnchorPoint = Vector2.new(1, 0.5),
-		BackgroundColor3 = Color3.fromRGB(233, 233, 240),
-		BorderSizePixel = 0,
-		Text = "Open",
-		Font = FONT_BOLD,
-		TextSize = 11,
-		TextColor3 = T.black,
-		AutoButtonColor = false,
-		ZIndex = 2,
-	}, diagRow)
-	new("UICorner", { CornerRadius = UDim.new(0, 7) }, openBtn)
-	hover(openBtn, { BackgroundColor3 = T.white }, { BackgroundColor3 = Color3.fromRGB(233, 233, 240) })
-	onTap(openBtn, function()
-		Diag.open()
-	end)
+	-- (diagnostic row removed: no GUI entry to the capture tool)
 
 -- AUTO BLAST - not a press. The game routes EVERY mobile button through one dispatcher:
 -- PlayerInputHandler:126-147 binds each button as
@@ -10720,7 +10726,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.83",
+		version = "v18.84",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -10735,6 +10741,18 @@ end
 			Fight.rechargeOn = false
 			-- bump the token so the charge worker coroutine exits instead of idling on forever
 			Fight.acToken = (Fight.acToken or 0) + 1
+			-- AUTOLOAD OFF: stop re-arming on teleports, drop resume markers, and neutralize the
+			-- already-queued payload so the next hop comes up with nothing running
+			KeepInfYield = false
+			pcall(function()
+				if UMBRA_REJOIN_CONN then
+					UMBRA_REJOIN_CONN:Disconnect()
+					UMBRA_REJOIN_CONN = nil
+				end
+			end)
+			pcall(UmbraClearResume)
+			pcall(UmbraClearResume, UMBRA_RESUME_CHARGE)
+			pcall(UmbraQueueClose)
 			pcall(function()
 				Fight.stopCharge("destroyed")
 			end)
