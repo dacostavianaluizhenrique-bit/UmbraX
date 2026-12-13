@@ -44,7 +44,7 @@ local function umbraBuildPayload()
 	-- proven payload shape (same as the versions that auto-executed): one HttpGet of the
 	-- boot loader, which itself fetches the newest build. Auto Train state comes from the
 	-- instantly-saved settings file inside the main script, so no state is carried here.
-	return "loadstring(game:HttpGet('https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/U2.lua'))()"
+	return "loadstring(game:HttpGet('https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/U6.lua'))()"
 end
 local function umbraArmRejoin(lp)
 	if not queueteleport_func then
