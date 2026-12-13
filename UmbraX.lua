@@ -8435,7 +8435,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.78",
+		version = "v18.79",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9818,6 +9818,59 @@ function Fight.startAfkKeepAlive()
 		end
 	end)
 end
+-- PARTY SPAM: keeps re-inviting every player in the server who isn't already in our party, on a toggle.
+-- Uses the game's own InvitePlayer command (which itself rate-limits ~5s/player). Off by default; intended
+-- for private/friend servers. Recipients still Accept/Decline - this just keeps the prompt coming.
+function Fight.partySpamOnce()
+	local net = require(game:GetService("ReplicatedStorage").Modules.Library.Network)
+	local me = Players.LocalPlayer
+	local myParty = me:GetAttribute("PartyId")
+	local invited = 0
+	for _, pl in ipairs(Players:GetPlayers()) do
+		if pl ~= me then
+			local pid = pl:GetAttribute("PartyId")
+			if not (pid and myParty and pid == myParty) then
+				local ok = pcall(function()
+					net:FireServer("InvitePlayer", pl.Name)
+				end)
+				if ok then
+					invited = invited + 1
+				end
+			end
+		end
+	end
+	return invited
+end
+function Fight.setAutoPartySpam(on)
+	on = on and true or false
+	Fight.partySpamOn = on
+	if on then
+		-- make sure we own a party to invite into (harmless if already owner)
+		pcall(function()
+			require(game:GetService("ReplicatedStorage").Modules.Library.Network):FireServer("CreateParty")
+		end)
+		Fight.startPartySpamLoop()
+	end
+end
+function Fight.startPartySpamLoop()
+	if Fight.partySpamLoop then
+		return
+	end
+	Fight.partySpamLoop = true
+	task.spawn(function()
+		while Fight.partySpamOn do
+			local ok, n = pcall(Fight.partySpamOnce)
+			if Fight.partySpamSub and Fight.partySpamSub.Parent then
+				Fight.partySpamSub.Text = ok and ("inviting " .. tostring(n) .. " players")
+					or ("error: " .. tostring(n))
+			end
+			task.wait((Fight.cfg and Fight.cfg.partySpamEvery) or 5)
+		end
+		if Fight.partySpamSub and Fight.partySpamSub.Parent then
+			Fight.partySpamSub.Text = "party spam off"
+		end
+	end)
+end
 function Fight.stopAutoTrain()
 	Fight.autoTrainOn = false
 	Fight.autoTrainCur = nil
@@ -10460,6 +10513,13 @@ end
 		Fight.zenkaiCheck = nil
 		end, "aura")
 
+	local partySpamSub = addSwitchRow(9, "Party Spam", "keeps inviting everyone to your party (private servers)", function()
+		return Fight.partySpamOn
+	end, function(on)
+		Fight.setAutoPartySpam(on)
+	end, "party")
+	Fight.partySpamSub = partySpamSub
+
 	-- input actions through the proven dispatcher (tap and hold variants)
 	local function dispFire(key, state)
 		local f, s2 = Fight.dispatcher()
@@ -10575,7 +10635,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.78",
+		version = "v18.79",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -10586,6 +10646,7 @@ end
 			Fight.autoTrainOn = false
 			Fight.autoZenkaiOn = false
 			Fight.afkKeepAlive = false
+			Fight.partySpamOn = false
 			pcall(function()
 				Fight.stopCharge("destroyed")
 			end)
