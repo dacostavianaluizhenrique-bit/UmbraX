@@ -768,7 +768,7 @@ local function onTap(btn, fn, maxHold, silent, active)
 	-- `active` (optional) = controls that are HIDDEN still report a rectangle: the full-window ball
 	-- button overlaps every row, and the header buttons overlap the ball. An inactive control must
 	-- never match a press, or the wrong one consumes the tap.
-	local holdLimit = maxHold or 0.1
+	local holdLimit = maxHold or 0.4
 	local lastAt = -1e9
 	local function usable()
 		if active then
@@ -8511,7 +8511,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.89",
+		version = "v18.90",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10732,7 +10732,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.89",
+		version = "v18.90",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			-- drop every global tap listener first: after the GUI dies they are pure per-touch cost
