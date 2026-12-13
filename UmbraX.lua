@@ -748,6 +748,12 @@ local function onTap(btn, fn, maxHold, silent)
 	local holdLimit = maxHold or 0.1
 	local function fire(x, y)
 		local now = os.clock()
+		-- A release with NO matching press on THIS control is not a tap. This is exactly the drag
+		-- that began on the window and ended over a button: the button only saw MouseButton1Up/
+		-- Click, never InputBegan/MouseButton1Down, so it must stay untouched.
+		if not downAt then
+			return
+		end
 		if now - lastAt < 0.3 then
 			return
 		end
@@ -755,33 +761,31 @@ local function onTap(btn, fn, maxHold, silent)
 			downAt, downPos = nil, nil
 			return
 		end
-		if downAt then
-			if now - downAt >= holdLimit then
+		if now - downAt >= holdLimit then
+			downAt, downPos = nil, nil
+			return
+		end
+		if x ~= nil and y ~= nil and downPos then
+			local dx, dy = x - downPos.X, y - downPos.Y
+			if (dx * dx + dy * dy) > 121 then
 				downAt, downPos = nil, nil
 				return
 			end
-			if x ~= nil and y ~= nil and downPos then
-				local dx, dy = x - downPos.X, y - downPos.Y
-				if (dx * dx + dy * dy) > 121 then
-					downAt, downPos = nil, nil
-					return
+		end
+		-- the release must land ON the control: a finger that slid off before lifting is a scroll
+		if x ~= nil and y ~= nil then
+			local inBounds = true
+			pcall(function()
+				local ap, sz = btn.AbsolutePosition, btn.AbsoluteSize
+				local eps = 6
+				if sz.X > 0 and sz.Y > 0
+					and (x < ap.X - eps or y < ap.Y - eps or x > ap.X + sz.X + eps or y > ap.Y + sz.Y + eps) then
+					inBounds = false
 				end
-			end
-			-- the release must land ON the control: a finger that slid off before lifting is a scroll
-			if x ~= nil and y ~= nil then
-				local inBounds = true
-				pcall(function()
-					local ap, sz = btn.AbsolutePosition, btn.AbsoluteSize
-					local eps = 6
-					if sz.X > 0 and sz.Y > 0
-						and (x < ap.X - eps or y < ap.Y - eps or x > ap.X + sz.X + eps or y > ap.Y + sz.Y + eps) then
-						inBounds = false
-					end
-				end)
-				if not inBounds then
-					downAt, downPos = nil, nil
-					return
-				end
+			end)
+			if not inBounds then
+				downAt, downPos = nil, nil
+				return
 			end
 		end
 		lastAt = now
@@ -8505,7 +8509,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.84",
+		version = "v18.85",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10726,7 +10730,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.84",
+		version = "v18.85",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
