@@ -752,12 +752,15 @@ end)
 
 -- every connection onTap makes to the GLOBAL input service, so a re-exec/destroy can drop them all
 UMBRA_TAP_CONNS = UMBRA_TAP_CONNS or {}
+-- one physical touch must act on at most ONE control: min and close sit 4 px apart, so a loose bounds
+-- match could fire both (tap - and the window closed instead of minimizing)
+UMBRA_TAP_TAKEN = UMBRA_TAP_TAKEN or setmetatable({}, { __mode = "k" })
 local function onTap(btn, fn, maxHold, silent)
-	-- A tap = the press began ON this control, ended ON it, all inside holdLimit (default 0.1 s),
-	-- without moving (a scroll/drag). Armed and fired from the GLOBAL input service, not the button's
-	-- own signals: Delta does not reliably forward InputBegan to GuiObjects, but UIS sees every touch
-	-- (the drag guard above already relies on that). A drag that merely ENDS over a button has its
-	-- press begin elsewhere, so pressIn=false and it can never flip anything.
+	-- A tap = the press began ON this control, ended within 11 px of it, all inside holdLimit
+	-- (default 0.1 s). Armed and fired from the GLOBAL input service, not the button's own signals:
+	-- Delta does not reliably forward InputBegan to GuiObjects, but UIS sees every touch (the drag
+	-- guard above already relies on that). A drag that merely ENDS over a button has its press begin
+	-- elsewhere, so pressIn=false and it can never flip anything.
 	local holdLimit = maxHold or 0.1
 	local lastAt = -1e9
 	local function inside(pos)
@@ -806,10 +809,11 @@ local function onTap(btn, fn, maxHold, silent)
 		if (dx * dx + dy * dy) > 121 then
 			return
 		end
-		-- the lift must land ON the control too (finger slid off = scroll, not a click)
-		if not inside(p) then
+		-- this touch already acted on another control (e.g. min vs close edge) - never double-fire
+		if UMBRA_TAP_TAKEN[input] then
 			return
 		end
+		UMBRA_TAP_TAKEN[input] = true
 		lastAt = now
 		if SfxGlobal and SfxGlobal.on and not silent then
 			SfxGlobal.play("boop")
@@ -8474,7 +8478,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.87",
+		version = "v18.88",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10695,7 +10699,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.87",
+		version = "v18.88",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			-- drop every global tap listener first: after the GUI dies they are pure per-touch cost
