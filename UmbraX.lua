@@ -94,6 +94,11 @@ local function umbraArmRejoin(lp)
 				TeleportCheck = true
 				pcall(function()
 					queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn))
+					-- a teleport is happening: if auto-train is on, drop the transient marker so the
+					-- landing server resumes it (UmbraArmResume is defined later; it exists by now)
+					if Fight and Fight.autoTrainOn and type(UmbraArmResume) == "function" then
+						UmbraArmResume()
+					end
 					print("[UmbraX] autoload payload re-queued on OnTeleport")
 				end)
 			end
@@ -8218,6 +8223,31 @@ end
 
 local SETTINGS_FILE = "UmbraX/settings.txt"
 local SETTINGS_FILE2 = "UmbraX_settings.txt"
+-- TRANSIENT auto-train resume marker: created ONLY when a hop is pending, DELETED the moment a reloaded
+-- instance confirms it came back with Auto Train on. One flat file, self-destructs, never piles up.
+local RESUME_FILE = "UmbraX_at.txt"
+function UmbraArmResume()
+	pcall(function()
+		writefile(RESUME_FILE, "1")
+	end)
+end
+function UmbraClearResume()
+	pcall(function()
+		if delfile and isfile and isfile(RESUME_FILE) then
+			delfile(RESUME_FILE)
+		end
+	end)
+	-- if delfile is unavailable, neutralize so a stale marker can never wrongly resume
+	pcall(function()
+		if isfile and isfile(RESUME_FILE) then
+			writefile(RESUME_FILE, "0")
+		end
+	end)
+end
+function UmbraReadResume()
+	local ok, t = pcall(readfile, RESUME_FILE)
+	return ok and t == "1"
+end
 
 function UmbraSave()
 	local lines = {
@@ -8362,30 +8392,24 @@ pcall(Diag.hookRemotes)
 Splash.step(54, "restoring your settings")
 task.wait(0.03)
 pcall(UmbraLoad)
--- LOCAL resume signal: getgenv.__umbraAutoTrainWanted survives every queue_on_teleport re-exec in
--- this VM, so auto-train re-arms itself on each hop until the user turns it OFF. It is never cleared
--- on read (that one-shot bug lost the flag after the first hop). Nobody else's build is touched:
--- a fresh user who never toggled it has nil and starts OFF.
+-- RESUME: the HOPTEST proved getgenv is wiped across a DBR hop but a flat DISK file survives it. So the
+-- transient marker file is the primary signal; the payload-set getgenv flag is only a same-VM backup.
+-- We do NOT delete the marker here - only after the worker is confirmed running (build-end), so a crash
+-- mid-load can't lose the resume.
 pcall(function()
-	local okG, g = pcall(function() return getgenv() end)
-	if not (okG and type(g) == "table") then
-		Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (file only)"
-		return
-	end
-	if g.__umbraAutoTrainWanted == true then
+	if UmbraReadResume() then
 		Fight.autoTrainOn = true
 		Fight.autoTrainNext = 0
-		print("[UmbraX] resume signal from teleport: autotrain=true")
+		Fight.bootPersist = "true (resume file)"
+		print("[UmbraX] resume marker found -> autotrain=true (will clear once worker runs)")
+		return
+	end
+	local okG, g = pcall(function() return getgenv() end)
+	if okG and type(g) == "table" and g.__umbraAutoTrainWanted == true then
+		Fight.autoTrainOn = true
+		Fight.autoTrainNext = 0
 		Fight.bootPersist = "true (resume signal)"
-	elseif g.__umbraAutoTrainWanted == false then
-		Fight.autoTrainOn = false
-		Fight.bootPersist = "false (resume off)"
 	else
-		-- no in-VM flag: fall back to the disk setting; if disk says ON, seed the flag for later hops
-		if Fight.autoTrainOn then
-			g.__umbraAutoTrainWanted = true
-			Fight.autoTrainNext = 0
-		end
 		Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
 	end
 end)
@@ -8413,7 +8437,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.73",
+		version = "v18.74",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9660,6 +9684,9 @@ function Fight.autoTrainWork(now)
 					if type(UmbraQueueResume) == "function" then
 						UmbraQueueResume(true)
 					end
+					-- create the transient resume marker ONLY now (a hop is actually pending); it is
+					-- deleted on the next boot once the worker is confirmed running
+					UmbraArmResume()
 					print(string.format("[auto-train] TELEPORT %s -> place %s", tostring(target), tostring(wantPlace)))
 					task.spawn(function()
 						-- PROVEN by the decompiled UI.Menus.Worlds module: the game travels with
@@ -9771,9 +9798,10 @@ function Fight.setAutoTrain(on)
 		Fight.startAutoTrainLoop()
 	else
 		Fight.stopAutoTrain()
+		UmbraClearResume()
 	end
-	-- persistent resume channel: getgenv survives queue_on_teleport re-exec (same executor VM),
-	-- so the auto-reloaded instance can read this on EVERY hop until the user turns it OFF.
+	-- getgenv is a same-VM backup only (HOPTEST proved it is wiped across a real hop); the transient
+	-- DISK marker (armed right before each teleport) is the reliable cross-hop signal.
 	pcall(function()
 		local gg = (type(getgenv) == "function") and getgenv() or _G
 		if on then
@@ -9782,11 +9810,9 @@ function Fight.setAutoTrain(on)
 			gg.__umbraAutoTrainWanted = nil
 		end
 	end)
-	-- carry the state INSIDE the queued teleport payload too, so even a fresh-VM re-exec gets it
 	if type(UmbraQueueResume) == "function" then
 		UmbraQueueResume(on)
 	end
-	-- persist to disk as well (fresh-exec fallback), and say why if it fails
 	local okSave, errSave = pcall(UmbraSave)
 	print(string.format("[UmbraX] autotrain=%s saved=%s writeOk=%s err=%s",
 		tostring(on), tostring(okSave), tostring(Fight.saveOk), tostring(errSave)))
@@ -10509,7 +10535,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.73",
+		version = "v18.74",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -10567,6 +10593,11 @@ end
 	-- if Auto Train was restored/resumed ON, start its dedicated worker now (the functions exist here)
 	if Fight.autoTrainOn then
 		pcall(Fight.startAutoTrainLoop)
+		-- worker is running => this boot confirmed the resume => delete the transient marker so no
+		-- stray file is left behind. The next hop re-creates it only when actually needed.
+		if Fight.autoTrainLoop then
+			UmbraClearResume()
+		end
 	end
 	genv.UmbraX = api
 	genv.UltraInstinct = nil
