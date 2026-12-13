@@ -8132,6 +8132,17 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 		return
 	end
 	Fight.lastBeat = now
+	-- ROOT FIX: the Heartbeat callback runs on a low executor thread-identity, so touching the game's
+	-- Instances throws "current thread cannot access 'Instance' (lacking capability Plugin)" - which the
+	-- per-beat pcalls were swallowing, making every training loop look dead. Raise identity for the whole
+	-- body, then restore. (Teleport worked before only because it ran inside task.spawn.)
+	local _oldId = nil
+	local _setid = setthreadidentity or setidentity
+	local _getid = getthreadidentity or getidentity
+	if _setid and _getid then
+		_oldId = _getid()
+		pcall(_setid, 7)
+	end
 	-- a blast loop that died quietly is indistinguishable from a feature that stopped: if the switch is
 	-- on and the loop has not ticked for 3 s, start a fresh one and count the revival
 	-- Auto Blast lives here now: the beat is the only scheduler this client is known to keep running
@@ -8190,6 +8201,9 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 	end
 	pcall(Fight.probe, now)
 	pcall(Fight.paint)
+	if _oldId ~= nil then
+		pcall(_setid, _oldId)
+	end
 end)
 
 Diag.onIntent = function(name)
@@ -8420,7 +8434,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.70",
+		version = "v18.71",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10459,7 +10473,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.70",
+		version = "v18.71",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
