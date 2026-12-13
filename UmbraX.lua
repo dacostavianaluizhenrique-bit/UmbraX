@@ -40,6 +40,19 @@ local TeleportCheck = false
 local queueteleport_func = queueteleport or queue_on_teleport
 	or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 	or (codex and codex.queue_on_teleport) or (delta and delta.queue_on_teleport)
+-- duplicate-boot guard: the executor may re-run our queued payload on the SAME server;
+-- same world + <60s = a duplicate instance (double build / freeze).
+do
+	local g = (type(getgenv) == "function") and getgenv() or _G
+	local ph = game.PlaceId
+	local now = os.clock()
+	if g.__umbraBootAt and g.__umbraBootPlace == ph and (now - g.__umbraBootAt) < 60 then
+		print("[UmbraX] duplicate boot in same world - aborting this instance")
+		return
+	end
+	g.__umbraBootAt = now
+	g.__umbraBootPlace = ph
+end
 local function umbraBuildPayload()
 	-- proven payload shape (same as the versions that auto-executed): one HttpGet of the
 	-- boot loader, which itself fetches the newest build. Auto Train state comes from the
@@ -1265,100 +1278,6 @@ end
 -- restores everything exactly: toggles, avoid distance, every knob he has touched. Saved on a 10 s
 -- cadence only when something actually changed, and applied before the panel is built so the switches
 -- are drawn in the state they are in - never a drawn-on, off-in-fact knob.
-local SETTINGS_FILE = "UmbraX/settings.txt"
-local SETTINGS_FILE2 = "UmbraX_settings.txt"
-
-function UmbraSave()
-	local lines = {
-		string.format("avoid=%s", tostring(Dodge.avoidEnabled and true or false)),
-		string.format("avoidDist=%d", math.floor(DODGE.avoidDist or 160)),
-		string.format("charge=%s", tostring(Fight.rechargeOn and true or false)),
-		string.format("blast=%s", tostring(Fight.blastOn and true or false)),
-		string.format("autotrain=%s", tostring(Fight.autoTrainOn and true or false)),
-		string.format("autozenkai=%s", tostring(Fight.autoZenkaiOn and true or false)),
-	}
-	for k, v in pairs(Fight.cfg or {}) do
-		if type(v) ~= "table" and type(v) ~= "function" then
-			lines[#lines + 1] = string.format("cfg_%s=%s", tostring(k), tostring(v))
-		end
-	end
-	pcall(function()
-		makefolder("UmbraX")
-	end)
-	local txt2 = table.concat(lines, "\n")
-	local wrote = false
-	pcall(function()
-		writefile(SETTINGS_FILE, txt2)
-		wrote = true
-	end)
-	if not wrote then
-		pcall(function()
-			writefile(SETTINGS_FILE2, txt2)
-			wrote = true
-		end)
-	end
-	Fight.saveOk = wrote
-	return txt2
-end
-
-function UmbraLoad()
-	local ok, txt = pcall(readfile, SETTINGS_FILE)
-	local src = SETTINGS_FILE
-	if not ok or type(txt) ~= "string" or #txt < 10 then
-		local ok2, txt2 = pcall(readfile, SETTINGS_FILE2)
-		if ok2 and type(txt2) == "string" and #txt2 >= 10 then
-			txt = txt2
-			src = SETTINGS_FILE2
-		else
-			print("[UmbraX] settings: no saved file found (first run)")
-			return false
-		end
-	end
-	local nums = {}
-	for _, line in ipairs((txt .. "\n"):gmatch("([^\n]*)\n")) do
-		local k, v = line:match("^(%w+)=(.+)$")
-		if k and v then
-			nums[k] = v
-		end
-	end
-	if nums.avoid == "true" then
-		Dodge.avoidEnabled = true
-	end
-	if nums.charge == "true" then
-		Fight.rechargeOn = true
-	end
-	if nums.blast == "true" then
-		Fight.blastOn = true
-	end
-	if nums.autotrain == "true" then
-		Fight.autoTrainOn = true
-	end
-	if nums.autozenkai == "true" then
-		Fight.autoZenkaiOn = true
-	end
-	local d = tonumber(nums.avoidDist)
-	if d and d >= 20 and d <= 300 then
-		DODGE.avoidDist = d
-	end
-	for k, v in pairs(nums) do
-		if k:sub(1, 4) == "cfg_" then
-			local key = k:sub(5)
-			if v == "true" then
-				Fight.cfg[key] = true
-			elseif v == "false" then
-				Fight.cfg[key] = false
-			else
-				local n = tonumber(v)
-				Fight.cfg[key] = (n ~= nil) and n or v
-			end
-		end
-	end
-	Fight.settingsLoaded = true
-	print(string.format("[UmbraX] settings restored from %s: autotrain=%s autozenkai=%s avoid=%s",
-		tostring(src), tostring(Fight.autoTrainOn), tostring(Fight.autoZenkaiOn), tostring(Dodge.avoidEnabled)))
-	return true
-end
-
 -- Panel button icons: each glyph is its OWN tiny PNG. A sprite sheet's ImageRect crop is ignored by some
 -- executors (it showed all 8 symbols in every button), so per-file images are the only thing that reliably
 -- renders ONE icon per button. Fetched into Delta's workspace and shown via getcustomasset - the same proven
@@ -8283,6 +8202,101 @@ Diag.onDamage = function()
 	end
 end
 
+local SETTINGS_FILE = "UmbraX/settings.txt"
+local SETTINGS_FILE2 = "UmbraX_settings.txt"
+
+function UmbraSave()
+	local lines = {
+		string.format("avoid=%s", tostring(Dodge.avoidEnabled and true or false)),
+		string.format("avoidDist=%d", math.floor(DODGE.avoidDist or 160)),
+		string.format("charge=%s", tostring(Fight.rechargeOn and true or false)),
+		string.format("blast=%s", tostring(Fight.blastOn and true or false)),
+		string.format("autotrain=%s", tostring(Fight.autoTrainOn and true or false)),
+		string.format("autozenkai=%s", tostring(Fight.autoZenkaiOn and true or false)),
+	}
+	for k, v in pairs(Fight.cfg or {}) do
+		if type(v) ~= "table" and type(v) ~= "function" then
+			lines[#lines + 1] = string.format("cfg_%s=%s", tostring(k), tostring(v))
+		end
+	end
+	pcall(function()
+		makefolder("UmbraX")
+	end)
+	local txt2 = table.concat(lines, "\n")
+	local wrote = false
+	pcall(function()
+		writefile(SETTINGS_FILE, txt2)
+		wrote = true
+	end)
+	if not wrote then
+		pcall(function()
+			writefile(SETTINGS_FILE2, txt2)
+			wrote = true
+		end)
+	end
+	Fight.saveOk = wrote
+	return txt2
+end
+
+function UmbraLoad()
+	local ok, txt = pcall(readfile, SETTINGS_FILE)
+	local src = SETTINGS_FILE
+	if not ok or type(txt) ~= "string" or #txt < 10 then
+		local ok2, txt2 = pcall(readfile, SETTINGS_FILE2)
+		if ok2 and type(txt2) == "string" and #txt2 >= 10 then
+			txt = txt2
+			src = SETTINGS_FILE2
+		else
+			print("[UmbraX] settings: no saved file found (first run)")
+			return false
+		end
+	end
+	local nums = {}
+	for _, line in ipairs((txt .. "\n"):gmatch("([^\n]*)\n")) do
+		local k, v = line:match("^(%w+)=(.+)$")
+		if k and v then
+			nums[k] = v
+		end
+	end
+	if nums.avoid == "true" then
+		Dodge.avoidEnabled = true
+	end
+	if nums.charge == "true" then
+		Fight.rechargeOn = true
+	end
+	if nums.blast == "true" then
+		Fight.blastOn = true
+	end
+	if nums.autotrain == "true" then
+		Fight.autoTrainOn = true
+	end
+	if nums.autozenkai == "true" then
+		Fight.autoZenkaiOn = true
+	end
+	local d = tonumber(nums.avoidDist)
+	if d and d >= 20 and d <= 300 then
+		DODGE.avoidDist = d
+	end
+	for k, v in pairs(nums) do
+		if k:sub(1, 4) == "cfg_" then
+			local key = k:sub(5)
+			if v == "true" then
+				Fight.cfg[key] = true
+			elseif v == "false" then
+				Fight.cfg[key] = false
+			else
+				local n = tonumber(v)
+				Fight.cfg[key] = (n ~= nil) and n or v
+			end
+		end
+	end
+	Fight.settingsLoaded = true
+	print(string.format("[UmbraX] settings restored from %s: autotrain=%s autozenkai=%s avoid=%s",
+		tostring(src), tostring(Fight.autoTrainOn), tostring(Fight.autoZenkaiOn), tostring(Dodge.avoidEnabled)))
+	return true
+end
+
+
 -- main window -------------------------------------------------------------
 local genv = type(getgenv) == "function" and getgenv() or _G
 
@@ -8379,7 +8393,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.66",
+		version = "v18.67",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10399,7 +10413,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.66",
+		version = "v18.67",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
