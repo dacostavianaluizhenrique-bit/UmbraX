@@ -8435,7 +8435,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.80",
+		version = "v18.81",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9869,6 +9869,7 @@ function Fight.startPartySpamLoop()
 		if Fight.partySpamSub and Fight.partySpamSub.Parent then
 			Fight.partySpamSub.Text = "party spam off"
 		end
+		Fight.partySpamLoop = false
 	end)
 end
 function Fight.stopAutoTrain()
@@ -10635,7 +10636,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.80",
+		version = "v18.81",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
