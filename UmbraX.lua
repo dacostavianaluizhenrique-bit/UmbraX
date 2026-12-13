@@ -8435,7 +8435,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.81",
+		version = "v18.82",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9749,6 +9749,10 @@ function Fight.autoTrainPress(target)
 	end)
 	if ok then
 		Fight.autoTrainNote = "pressed " .. action
+		-- track the held key so stopAutoTrain can release it if the toggle goes off mid-press
+		Fight.atHoldKey = key
+		Fight.atHoldF = f
+		Fight.atHoldS = s
 		task.delay(cfgB.actHold or 0.05, function()
 			pcall(function()
 				f(s, nil, false, {
@@ -9757,6 +9761,9 @@ function Fight.autoTrainPress(target)
 					UserInputState = Enum.UserInputState.End,
 				})
 			end)
+			if Fight.atHoldKey == key then
+				Fight.atHoldKey = nil
+			end
 		end)
 	else
 		Fight.autoTrainNote = "press errored"
@@ -9875,7 +9882,27 @@ end
 function Fight.stopAutoTrain()
 	Fight.autoTrainOn = false
 	Fight.autoTrainCur = nil
+	Fight.autoTrainTarget = nil
 	Fight.travelStage = nil
+	-- release any input the worker left held, so nothing keeps "training" after the toggle is off
+	if Fight.atHoldKey ~= nil then
+		local k = Fight.atHoldKey
+		local f = Fight.atHoldF
+		local s = Fight.atHoldS
+		Fight.atHoldKey = nil
+		if f then
+			pcall(function()
+				f(s, nil, false, {
+					KeyCode = k,
+					IsMobile = true,
+					UserInputState = Enum.UserInputState.End,
+				})
+			end)
+		end
+	end
+	pcall(Fight.stopTrainKi)
+	pcall(Fight.stopSmash)
+	pcall(Fight.stopCombat)
 	Fight.applyAutoTrainTarget(nil)
 	if Fight.autoTrainSub and Fight.autoTrainSub.Parent then
 		Fight.autoTrainSub.Text = "trains one stat to cap"
@@ -10636,7 +10663,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.81",
+		version = "v18.82",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
