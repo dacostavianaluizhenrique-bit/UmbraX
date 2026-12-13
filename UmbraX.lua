@@ -40,18 +40,13 @@ local TeleportCheck = false
 local queueteleport_func = queueteleport or queue_on_teleport
 	or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 	or (codex and codex.queue_on_teleport) or (delta and delta.queue_on_teleport)
--- duplicate-boot guard: the executor may re-run our queued payload on the SAME server;
--- same world + <60s = a duplicate instance (double build / freeze).
+-- boot bookkeeping only: a re-exec (manual OR queue_on_teleport) must ALWAYS rebuild, because
+-- purgePrevious() tears the old instance's GUI + loops down first. Aborting a same-world boot was
+-- the bug that refused manual execution ("duplicate boot ... aborting") instead of replacing it.
 do
 	local g = (type(getgenv) == "function") and getgenv() or _G
-	local ph = game.PlaceId
-	local now = os.clock()
-	if g.__umbraBootAt and g.__umbraBootPlace == ph and (now - g.__umbraBootAt) < 60 then
-		print("[UmbraX] duplicate boot in same world - aborting this instance")
-		return
-	end
-	g.__umbraBootAt = now
-	g.__umbraBootPlace = ph
+	g.__umbraBootAt = os.clock()
+	g.__umbraBootPlace = game.PlaceId
 end
 local function umbraBuildPayload()
 	-- proven payload shape (same as the versions that auto-executed): one HttpGet of the
@@ -8399,7 +8394,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.68",
+		version = "v18.69",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10429,7 +10424,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.68",
+		version = "v18.69",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -10448,6 +10443,12 @@ end
 			Fight.uiLabel = nil
 			pcall(function()
 				Dodge.disarm()
+			end)
+			pcall(function()
+				if Dodge.stepConn then
+					Dodge.stepConn:Disconnect()
+					Dodge.stepConn = nil
+				end
 			end)
 			pcall(function()
 				Diag.unhookRemotes()
