@@ -755,14 +755,30 @@ UMBRA_TAP_CONNS = UMBRA_TAP_CONNS or {}
 -- one physical touch must act on at most ONE control: min and close sit 4 px apart, so a loose bounds
 -- match could fire both (tap - and the window closed instead of minimizing)
 UMBRA_TAP_TAKEN = UMBRA_TAP_TAKEN or setmetatable({}, { __mode = "k" })
-local function onTap(btn, fn, maxHold, silent)
+-- Delta can report one physical tap as TWO input pairs (touch + emulated mouse). The second pair is a
+-- different InputObject and would bypass the per-input guard, so a short GLOBAL debounce is the only
+-- thing that stops "tap ball -> restores -> duplicate pair closes it".
+UMBRA_TAP_AT = UMBRA_TAP_AT or -1e9
+local function onTap(btn, fn, maxHold, silent, active)
 	-- A tap = the press began ON this control, ended within 11 px of it, all inside holdLimit
 	-- (default 0.1 s). Armed and fired from the GLOBAL input service, not the button's own signals:
 	-- Delta does not reliably forward InputBegan to GuiObjects, but UIS sees every touch (the drag
 	-- guard above already relies on that). A drag that merely ENDS over a button has its press begin
 	-- elsewhere, so pressIn=false and it can never flip anything.
+	-- `active` (optional) = controls that are HIDDEN still report a rectangle: the full-window ball
+	-- button overlaps every row, and the header buttons overlap the ball. An inactive control must
+	-- never match a press, or the wrong one consumes the tap.
 	local holdLimit = maxHold or 0.1
 	local lastAt = -1e9
+	local function usable()
+		if active then
+			local okA, on = pcall(active)
+			if not okA or not on then
+				return false
+			end
+		end
+		return true
+	end
 	local function inside(pos)
 		if not pos then
 			return false
@@ -783,6 +799,9 @@ local function onTap(btn, fn, maxHold, silent)
 		if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseButton1 then
 			return
 		end
+		if not usable() then
+			return
+		end
 		pressT = os.clock()
 		pressP = { X = input.Position.X, Y = input.Position.Y }
 		pressIn = inside(pressP)
@@ -795,6 +814,9 @@ local function onTap(btn, fn, maxHold, silent)
 		local t, p0, wasIn = pressT, pressP, pressIn
 		pressT, pressP, pressIn = nil, nil, false
 		if not wasIn or not t or not p0 then
+			return
+		end
+		if not usable() then
 			return
 		end
 		local now = os.clock()
@@ -813,7 +835,12 @@ local function onTap(btn, fn, maxHold, silent)
 		if UMBRA_TAP_TAKEN[input] then
 			return
 		end
+		-- one physical tap acts ONCE, even when the device reports touch + emulated mouse pairs
+		if now - UMBRA_TAP_AT < 0.35 then
+			return
+		end
 		UMBRA_TAP_TAKEN[input] = true
+		UMBRA_TAP_AT = now
 		lastAt = now
 		if SfxGlobal and SfxGlobal.on and not silent then
 			SfxGlobal.play("boop")
@@ -1630,7 +1657,9 @@ local function makeWindow(cfg)
 
 	onTap(ballBtn, function()
 		setMin(false)
-	end, 0.5)
+	end, 0.5, nil, function()
+		return isMin
+	end)
 	attachDrag(win, ballBtn)
 
 	local function close()
@@ -1648,8 +1677,12 @@ local function makeWindow(cfg)
 
 	onTap(minBtn, function()
 		setMin(not isMin)
-	end, nil, true)
-	onTap(closeBtn, close, nil, true)
+	end, nil, true, function()
+		return not isMin
+	end)
+	onTap(closeBtn, close, nil, true, function()
+		return not isMin
+	end)
 	attachDrag(win, surface)
 
 	-- entrance: it drops in from slightly below, scales up with a soft overshoot, then the rows fade in
@@ -8478,7 +8511,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.88",
+		version = "v18.89",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10699,7 +10732,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.88",
+		version = "v18.89",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			-- drop every global tap listener first: after the GUI dies they are pure per-touch cost
