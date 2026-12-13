@@ -8231,8 +8231,10 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 		}, "|")
 		if sig ~= Fight.settingsSig then
 			Fight.settingsSig = sig
-			local okSave = pcall(UmbraSave)
-	print(string.format("[UmbraX] autotrain=%s saveSent=%s writeOk=%s", tostring(on), tostring(okSave), tostring(Fight.saveOk)))
+			local okSave, errSave = pcall(UmbraSave)
+			if not okSave then
+				print("[UmbraX] SAVE ERROR: " .. tostring(errSave))
+			end
 		end
 	end
 	-- recharge ran inside pcall, so any error in it was silent and the governor just looked dead
@@ -8377,7 +8379,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.65",
+		version = "v18.66",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9667,15 +9669,17 @@ function Fight.stopAutoTrain()
 	end
 end
 function Fight.setAutoTrain(on)
+	on = on and true or false
 	Fight.autoTrainOn = on
 	if on then
 		Fight.autoTrainNext = 0
 	else
 		Fight.stopAutoTrain()
 	end
-	-- persist IMMEDIATELY (not on the 10s cadence): a teleport can land between ticks,
-	-- and the next exec must find exactly the state he left.
-	pcall(UmbraSave)
+	-- persist IMMEDIATELY (not on the 10s cadence) and say why if it fails
+	local okSave, errSave = pcall(UmbraSave)
+	print(string.format("[UmbraX] autotrain=%s saved=%s writeOk=%s err=%s",
+		tostring(on), tostring(okSave), tostring(Fight.saveOk), tostring(errSave)))
 end
 function Fight.findZenkaiButton()
 	local m = umbraMainMenu()
@@ -10395,7 +10399,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.65",
+		version = "v18.66",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
