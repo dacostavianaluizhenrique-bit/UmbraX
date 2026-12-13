@@ -8132,17 +8132,12 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 		return
 	end
 	Fight.lastBeat = now
-	-- ROOT FIX: the Heartbeat callback runs on a low executor thread-identity, so touching the game's
-	-- Instances throws "current thread cannot access 'Instance' (lacking capability Plugin)" - which the
-	-- per-beat pcalls were swallowing, making every training loop look dead. Raise identity for the whole
-	-- body, then restore. (Teleport worked before only because it ran inside task.spawn.)
-	local _oldId = nil
-	local _setid = setthreadidentity or setidentity
-	local _getid = getthreadidentity or getidentity
-	if _setid and _getid then
-		_oldId = _getid()
-		pcall(_setid, 7)
-	end
+	-- RELIABLE METHOD: run every beat in a task.spawn'd thread. The Heartbeat callback thread lacks the
+	-- capability to touch the game's Instances ("lacking capability Plugin"); a thread spawned from the
+	-- injected script inherits its identity and CAN - that is exactly why the TeleportToWorld require
+	-- worked while the training loops silently died inside their pcalls.
+	task.spawn(function()
+		local _ok, _err = pcall(function()
 	-- a blast loop that died quietly is indistinguishable from a feature that stopped: if the switch is
 	-- on and the loop has not ticked for 3 s, start a fresh one and count the revival
 	-- Auto Blast lives here now: the beat is the only scheduler this client is known to keep running
@@ -8159,11 +8154,7 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 		pcall(Fight.combatBeat, now)
 	end
 	if Fight.autoTrainOn then
-		local okAT, errAT = pcall(Fight.autoTrainBeat, now)
-		if not okAT and now - (Fight.autoTrainErrAt or 0) > 3 then
-			Fight.autoTrainErrAt = now
-			print("[UmbraX] AUTO-TRAIN ERROR: " .. tostring(errAT))
-		end
+		pcall(Fight.autoTrainBeat, now)
 	end
 	if Fight.autoZenkaiOn then
 		pcall(Fight.autoZenkaiBeat, now)
@@ -8201,9 +8192,12 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 	end
 	pcall(Fight.probe, now)
 	pcall(Fight.paint)
-	if _oldId ~= nil then
-		pcall(_setid, _oldId)
-	end
+		end)
+		if not _ok and now - (Fight.beatErrAt or 0) > 3 then
+			Fight.beatErrAt = now
+			print("[UmbraX] BEAT ERROR: " .. tostring(_err))
+		end
+	end)
 end)
 
 Diag.onIntent = function(name)
@@ -8434,7 +8428,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.71",
+		version = "v18.72",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10473,7 +10467,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.71",
+		version = "v18.72",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function()
 			Fight.blastToken = (Fight.blastToken or 0) + 1
