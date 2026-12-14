@@ -5626,6 +5626,7 @@ local DODGE = {
 	blastEvery = 0.08,   -- : s between ki blasts (capture 35: manual fire was ~0.06-0.15s apart)
 	blastDiskScan = 0.20,    -- s: incoming-disk rescan cadence
 	blastDiskGrab = 150,     -- st: track disk-like projectiles inside this radius
+	blastHostileRange = 175,     -- st: no active threat but a live player this close -> blast them
 	blastDiskPattern = "disk",-- name substring marking a destructo-disk-type projectile
 	blastSmart = true,   -- : only fire while someone is threatening him (false = fire always)
 	blastFireAlways = false,-- : true = shoot even with no fight (the old always-on behaviour)
@@ -8569,7 +8570,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.97",
+		version = "v18.98",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10395,16 +10396,26 @@ function Fight.installBlastAim()
 		if pos and c then
 			local prev = c.lockOnTarget
 			c.lockOnTarget = {
-				FindFirstChild = function(_, _n) return nil end,
+				FindFirstChild = function(_, _n, _o)
+					return nil
+				end,
 				Position = pos,
 			}
-			local okL = pcall(real, self, c, ...)
+			local okL, errL = pcall(real, self, c, ...)
 			c.lockOnTarget = prev
 			if okL then
 				Fight.blastAimHits = (Fight.blastAimHits or 0) + 1
 				Fight.blastAimNote = "aimed live x" .. tostring(Fight.blastAimHits)
 				return
 			end
+			-- NEVER stay silent: one aimed failure -> log it + one normal retry, so blasts keep flowing
+			if (Fight.blastAimErrs or 0) < 3 then
+				Fight.blastAimErrs = (Fight.blastAimErrs or 0) + 1
+				Fight.blastAimNote = "aim err: " .. tostring(errL)
+				print("[UmbraX] BLAST AIM ERROR: " .. tostring(errL))
+			end
+			pcall(real, self, c, ...)
+			return
 		end
 		pcall(real, self, c, ...)
 	end
@@ -10454,10 +10465,11 @@ function Fight.blastBeat(now)
 			})
 		end)
 	end
-	-- Gate kept from the lock era: blast only fights while Ultra Instinct (the dodge) is on, so it
-	-- never shoots while naked. blastFireAlways still overrides. Locking itself is GONE (v18.97).
-	if (cfgB.blastLockOnlyUI ~= false) and not Dodge.enabled and cfgB.blastFireAlways ~= true then
-		Fight.stopBlast()
+	-- Gate kept from the lock era: blast only fights while Ultra Instinct is on, so it never shoots
+	-- while naked. v18.98 FIX: the old check read Dodge.enabled, which is false until arm() runs - a
+	-- restored/armed-intent dodge (avoidEnabled) silently self-stopped the whole feature. Both count.
+	if (cfgB.blastLockOnlyUI ~= false) and not (Dodge.enabled or Dodge.avoidEnabled) and cfgB.blastFireAlways ~= true then
+		Fight.blastNote = "needs ultra instinct on"
 		return
 	end
 	-- v18.97: NO LOCK-ON ANYMORE. The proven aim channel is the KiBlastState.launch patch: the game
@@ -10466,6 +10478,28 @@ function Fight.blastBeat(now)
 	local th = nil
 	if cfgB.blastSmart ~= false then
 		th = Fight.threatNow()
+	end
+	-- v18.98 fallback: nothing "threatening" yet but a live player stands in range -> blast HIM. This is
+	-- the test case (a training partner shooting at you): threatNow only names ACTIVE casters.
+	if not th and cfgB.blastSmart ~= false and (cfgB.blastHostileRange or 175) > 0 then
+		local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			local bd = cfgB.blastHostileRange or 175
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= LocalPlayer then
+					local ch = plr.Character
+					local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+					local r = ch and ch:FindFirstChild("HumanoidRootPart")
+					if r and hum and hum.Health > 0 then
+						local d = (r.Position - hrp.Position).Magnitude
+						if d < bd then
+							bd = d
+							th = {name = plr.Name, pos = r.Position, d = d, why = "hostile"}
+						end
+					end
+				end
+			end
+		end
 	end
 	Fight.blastTarget = th
 	if not Fight.blastAimOK then
@@ -10512,8 +10546,10 @@ function Fight.blastBeat(now)
 				hp and string.format(" hp%.0f", hp) or "")
 		elseif Fight.lock then
 			who = "locked " .. Fight.lock.name
+		elseif Fight.diskList and Fight.diskList[1] and Fight.diskList[1].p and Fight.diskList[1].p.Parent then
+			who = "disk " .. string.format("%.0f st", Fight.diskList[1].d)
 		else
-			who = "free fire"
+			who = "free " .. tostring(Fight.blastAimNote or "?")
 		end
 		Fight.blastShow = string.format("%s - %d fired - every %.2fs - t%d",
 			who, Fight.blastSent or 0, Fight.blastGap or 0, Fight.blastTickN)
@@ -10712,6 +10748,8 @@ end
 
 	-- generic switch-row builder for the new training toggles
 	local function addSwitchRow(order, title, subText, getOn, onToggle, iconName)
+		local painted = nil -- press-time paint intent; nil = nothing painted yet for this touch
+		local lastRun = 0 -- dedupe: one release action per press, whatever events Delta sends
 		local row = rowBase(order)
 		new("TextLabel", {
 			Size = UDim2.new(1, -60, 0, 13),
@@ -10780,17 +10818,34 @@ end
 		click.MouseLeave:Connect(function()
 			tw(row, 0.2, { BackgroundColor3 = T.panel })
 		end)
-		local function toggle()
-			local nv = not (getOn() and true or false)
-			-- flip the knob FIRST so the switch visibly changes the instant you tap, then run the
-			-- feature's on/off work; pcall so a slow/throwing teardown can never leave it stuck on.
-			paint(nv)
-			pcall(onToggle, nv)
-			-- remember every switch the moment it moves, not on the 10 s autosave
+		local function pressPaint()
+			-- INSTANT VISUAL (his rule): the knob moves the frame your finger lands, never on release.
+			-- The press CONSUMES its own intent, so a fast second tap is a real second toggle.
+			local cur = getOn() and true or false
+			painted = not cur
+			lastRun = os.clock()
+			paint(painted)
+		end
+		local function releaseRun()
+			local want = painted
+			painted = nil
+			if want == nil then
+				return -- release with no press of ours (stray event / drag entered late)
+			end
+			pcall(onToggle, want)
 			pcall(UmbraSave)
 		end
-		-- plain tap+release, exactly like every other toggle - no keybind/press special-casing
-		onTap(click, toggle)
+		-- press paints instantly; release runs the work. A drag clears the intent (InputChanged), so
+		-- scrolling NEVER toggles - same protection as the old onTap, one tap = one state flip.
+		click.InputBegan:Connect(pressPaint)
+		click.InputChanged:Connect(function()
+			painted = nil
+		end)
+		click.InputEnded:Connect(function()
+			releaseRun()
+		end)
+		click.MouseButton1Down:Connect(pressPaint)
+		click.MouseButton1Click:Connect(releaseRun)
 		return sub
 	end
 
@@ -10936,7 +10991,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.97",
+		version = "v18.98",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
