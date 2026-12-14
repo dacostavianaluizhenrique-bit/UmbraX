@@ -56,13 +56,15 @@ local UMBRA_RAW = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bi
 -- actually pending, deleted on the boot that confirms the feature's worker came back running
 UMBRA_RESUME_TRAIN = UMBRA_RESUME_TRAIN or "UmbraX_at.txt"
 UMBRA_RESUME_CHARGE = UMBRA_RESUME_CHARGE or "UmbraX_ac.txt"
+UMBRA_RESUME_ZENKAI = UMBRA_RESUME_ZENKAI or "UmbraX_az.txt"
 -- The teleport re-exec does NOT reliably inherit getgenv or the disk file on this executor, so the
 -- feature state is carried INSIDE the queued payload string itself. Every queue call overwrites
 -- getgenv.__umbraAutoTrainWanted / __umbraAutoChargeWanted; a single deferred load reads the final
 -- values after all queued payloads have run, so the newest state wins and we never double-build.
-local function umbraBuildPayload(state, chargeState)
+local function umbraBuildPayload(state, chargeState, zenkaiState)
 	local sv = state and "true" or "false"
 	local cv = chargeState and "true" or "false"
+	local zv = zenkaiState and "true" or "false"
 	-- EPOCH GATE: every payload carries the time it was built (__umbraBootAtGen); a close stamps
 	-- (__umbraClosedAt). A loader on the landing server loads ONLY if no close is at-or-newer than
 	-- the newest boot intent. This survives queue ordering (boot payload runs before the cancel) and
@@ -72,6 +74,7 @@ local function umbraBuildPayload(state, chargeState)
 		"getgenv().__umbraBootAtGen = " .. tostring(builtAt),
 		"getgenv().__umbraAutoTrainWanted = " .. sv,
 		"getgenv().__umbraAutoChargeWanted = " .. cv,
+		"getgenv().__umbraAutoZenkaiWanted = " .. zv,
 		"if not getgenv().__umbraLoadPending then",
 		"  getgenv().__umbraLoadPending = true",
 		"  local dl = (task and task.delay) or spawn or task.spawn",
@@ -93,7 +96,7 @@ function UmbraQueueResume(state)
 	end
 	local charge = (Fight and Fight.rechargeOn) and true or false
 	pcall(function()
-		queueteleport_func(umbraBuildPayload(state, charge))
+		queueteleport_func(umbraBuildPayload(state, charge, Fight and Fight.autoZenkaiOn))
 		print("[UmbraX] autoload payload re-queued with autotrain=" .. tostring(state and true or false)
 			.. " autocharge=" .. tostring(charge))
 	end)
@@ -104,7 +107,7 @@ local function umbraArmRejoin(lp)
 	end
 	-- queue at boot with the CURRENT (restored) state, then re-arm on every teleport
 	pcall(function()
-		queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn, Fight and Fight.rechargeOn))
+		queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn, Fight and Fight.rechargeOn, Fight and Fight.autoZenkaiOn))
 		print("[UmbraX] autoload payload queued at boot")
 	end)
 	if not lp then
@@ -115,7 +118,7 @@ local function umbraArmRejoin(lp)
 			if KeepInfYield and (not TeleportCheck) then
 				TeleportCheck = true
 				pcall(function()
-					queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn, Fight and Fight.rechargeOn))
+					queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn, Fight and Fight.rechargeOn, Fight and Fight.autoZenkaiOn))
 					-- a teleport is happening: arm the transient marker for each feature that is on, so
 					-- the landing server resumes it (UmbraArmResume is defined later; it exists by now)
 					if Fight and Fight.autoTrainOn and type(UmbraArmResume) == "function" then
@@ -123,6 +126,9 @@ local function umbraArmRejoin(lp)
 					end
 					if Fight and Fight.rechargeOn and type(UmbraArmResume) == "function" then
 						UmbraArmResume(UMBRA_RESUME_CHARGE)
+					end
+					if Fight and Fight.autoZenkaiOn and type(UmbraArmResume) == "function" then
+						UmbraArmResume(UMBRA_RESUME_ZENKAI)
 					end
 					print("[UmbraX] autoload payload re-queued on OnTeleport")
 				end)
@@ -3560,6 +3566,8 @@ Fight.trainKiOn = false     -- driven by Auto Train (was the old Train Ki toggle
 Fight.trainCombatOn = false -- driven by Auto Train (was the old Train Combat toggle)
 Fight.autoTrainOn = false   -- Training > Auto Train (trains the lowest stat)
 Fight.autoZenkaiOn = false  -- Training > Auto Zenkai (fires ZENKAI when all stats maxed)
+Fight.trainFormOn = false   -- Best Form: auto-train first transforms into the owned mode with the
+                            -- highest Training multiplier (ownership = children of Stats.Mode)
 Fight.blastNote = "auto blast off"
 Fight.note = "not scanning"
 Fight.wide = {}
@@ -8222,10 +8230,9 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 	if Fight.trainCombatOn then
 		pcall(Fight.combatBeat, now)
 	end
-	if Fight.autoZenkaiOn then
-		pcall(Fight.autoZenkaiBeat, now)
-		pcall(Fight.zenkaiVerify, now)
-	end
+	-- AUTO ZENKAI no longer beats here: the callback thread runs at low identity on Delta, where
+	-- instance reads and InvokeServer throw "lacking capability Plugin" inside pcall = silent death.
+	-- It has its own spawned worker loop now (Fight.startZenkaiLoop), started on toggle and at boot.
 	-- save settings only when they actually moved, and only every 10 s
 	if now - (Fight.settingsNext or 0) >= 10 then
 		Fight.settingsNext = now
@@ -8328,6 +8335,7 @@ function UmbraSave()
 		string.format("blast=%s", tostring(Fight.blastOn and true or false)),
 		string.format("autotrain=%s", tostring(Fight.autoTrainOn and true or false)),
 		string.format("autozenkai=%s", tostring(Fight.autoZenkaiOn and true or false)),
+		string.format("trainform=%s", tostring(Fight.trainFormOn and true or false)),
 		string.format("partyspam=%s", tostring(Fight.partySpamOn and true or false)),
 		string.format("ultra=%s", tostring(Dodge.enabled and true or false)),
 	}
@@ -8389,6 +8397,9 @@ function UmbraLoad()
 	end
 	if nums.autozenkai == "true" then
 		Fight.autoZenkaiOn = true
+	end
+	if nums.trainform == "true" then
+		Fight.trainFormOn = true
 	end
 	if nums.partyspam == "true" then
 		Fight.partySpamOn = true
@@ -8512,6 +8523,25 @@ pcall(function()
 	end
 	Fight.bootChargePersist = resumed and "true" or tostring(Fight.rechargeOn)
 end)
+-- AUTO ZENKAI resume: same contract as the other two. The settings file already restores the flag, but
+-- the transient marker + payload flag make it survive even if the settings write lagged behind the hop.
+pcall(function()
+	local resumed = false
+	if UmbraReadResume(UMBRA_RESUME_ZENKAI) then
+		Fight.autoZenkaiOn = true
+		resumed = true
+		print("[UmbraX] resume marker found -> autozenkai=true (will clear once loop runs)")
+	end
+	if not resumed then
+		local okG, g = pcall(function() return getgenv() end)
+		if okG and type(g) == "table" and g.__umbraAutoZenkaiWanted == true then
+			Fight.autoZenkaiOn = true
+			resumed = true
+			print("[UmbraX] resume signal found -> autozenkai=true")
+		end
+	end
+	Fight.bootZenkaiPersist = resumed and "true" or tostring(Fight.autoZenkaiOn)
+end)
 
 -- sound + cross-server relaunch: both are probed, never assumed, and both say what they found
 Splash.step(64, "probing sound + auto-reload")
@@ -8536,7 +8566,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.95",
+		version = "v18.96",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9807,18 +9837,115 @@ function Fight.autoTrainWork(now)
 	-- PRESS every loop tick at the fast cadence (this was throttled to 0.4s and felt slow)
 	local target = Fight.autoTrainTarget
 	Fight.autoTrainCur = target
+	local formReady = true
 	if target then
-		Fight.autoTrainPress(target)
+		local okF, res, wanted = pcall(Fight.trainingFormGate)
+		if okF then
+			formReady = res ~= false
+			wanted = wanted or res
+		else
+			Fight.autoTrainNote = "form gate error: " .. tostring(res)
+		end
+		if formReady then
+			Fight.autoTrainPress(target)
+		end
 	end
 	if Fight.autoTrainSub and Fight.autoTrainSub.Parent then
 		local ag = umbraStatVal("Agility")
 		local agTxt = ag and ("  -  agi " .. string.format("%.1fM", ag / 1000000)) or ""
 		if not target then
 			Fight.autoTrainSub.Text = "all maxed - zenkai ready" .. agTxt
+		elseif not formReady then
+			Fight.autoTrainSub.Text = "transforming to " .. tostring(Fight.trainFormWant or "?") .. " first" .. agTxt
 		else
 			Fight.autoTrainSub.Text = "training " .. target .. " here" .. agTxt
 		end
 	end
+end
+-- AUTO BEST TRAINING FORM: which owned mode trains fastest. The weights are the max mastery "Training"
+-- multiplier per mode, read out of the decompiled Skills.Definitions.Mode table (game_dumps/Mode_full).
+-- Ownership = children of Player.Stats.Mode (the game's SkillsRevamp UI builds OwnedSkills exactly
+-- that way). Zenkai wipes stat walls, so owned modes are the only valid criterion.
+local TRAIN_FORMS = {
+	Berserk = 1.08,
+	OrangeNamekian = 1.08,
+	LBSSJ4 = 1.05,
+	SSJGod = 1.05,
+	FarmerInstinct = 1.02,
+	LSSJ3 = 1.02,
+}
+-- returns (ready, wantedBest). ready=false means: transform requested, not landed yet -> auto-train
+-- pauses its presses, it never stops. no-best/errored both count as ready (train in whatever form).
+function Fight.trainingFormGate()
+	if not Fight.trainFormOn then
+		return true, nil
+	end
+	local best, bestWall
+	local ok, err = pcall(function()
+		local mf = Players.LocalPlayer:FindFirstChild("Stats")
+		mf = mf and mf:FindFirstChild("Mode")
+		if mf then
+			for _, c in ipairs(mf:GetChildren()) do
+				local w = TRAIN_FORMS[c.Name]
+				if w and (not bestWall or w > bestWall) then
+					best, bestWall = c.Name, w
+				end
+			end
+		end
+	end)
+	if not ok then
+		Fight.autoTrainNote = "form scan error: " .. tostring(err)
+		return true, nil
+	end
+	Fight.trainFormWant = best
+	if not best then
+		Fight.autoTrainNote = "no boosted form owned"
+		return true, nil
+	end
+	-- the game's own ActiveMode tell: Character.State.ActiveMode (nil until a mode lands)
+	local active
+	pcall(function()
+		local ch = Players.LocalPlayer.Character
+		local sf = ch and ch:FindFirstChild("State")
+		local am = sf and sf:FindFirstChild("ActiveMode")
+		active = am and am.Value or nil
+	end)
+	if active == best then
+		return true, best
+	end
+	-- re-request Equip+tap at most every 4 s: Equip(modeKey) is the game's own command; the tap is the
+	-- B key through the dispatcher = the mobile-transform path proven in the 9-button bench
+	local now = os.clock()
+	if not Fight.atFormAt or now - Fight.atFormAt >= 4 then
+		Fight.atFormAt = now
+		task.spawn(function()
+			pcall(function()
+				require(game:GetService("ReplicatedStorage").Modules.Library.Network):InvokeServer("Equip", best)
+			end)
+			task.wait(0.5)
+			local f, s = Fight.dispatcher()
+			local key = Fight.controlKey("Transform")
+			if f and key ~= nil then
+				pcall(function()
+					f(s, nil, false, {
+						KeyCode = key,
+						IsMobile = true,
+						UserInputState = Enum.UserInputState.Begin,
+					})
+				end)
+				task.delay(0.06, function()
+					pcall(function()
+						f(s, nil, false, {
+							KeyCode = key,
+							IsMobile = true,
+							UserInputState = Enum.UserInputState.End,
+						})
+					end)
+				end)
+			end
+		end)
+	end
+	return false, best
 end
 -- DIRECT training press: fire the target stat's action through the game's own dispatcher, right here in
 -- the worker's spawned thread. The old method set flags and let the Heartbeat beats press them - those
@@ -10122,6 +10249,37 @@ function Fight.zenkaiVerify(now)
 	end
 	print(string.format("[auto-zenkai] command declined, button fallback %s", pressed and "pressed" or "failed"))
 	Fight.zenkaiNote = pressed and "button fired (command declined)" or "both failed"
+end
+-- DEDICATED zenkai worker: one long-lived coroutine at this script's identity. Both the stat reads and
+-- RequestZenkaiBoost need full identity - on the Heartbeat thread they threw inside pcall and the
+-- feature looked simply dead. Self-exits when the flag goes off (destroy/close included).
+function Fight.startZenkaiLoop()
+	if Fight.zenkaiLoop then
+		return
+	end
+	Fight.zenkaiLoop = true
+	task.spawn(function()
+		while Fight.autoZenkaiOn do
+			local now = os.clock()
+			local ok, err = pcall(Fight.autoZenkaiBeat, now)
+			if not ok then
+				Fight.zenkaiNote = "beat error: " .. tostring(err)
+			end
+			pcall(Fight.zenkaiVerify, now)
+			task.wait(0.5)
+		end
+		Fight.zenkaiLoop = false
+	end)
+end
+function Fight.setAutoZenkai(on)
+	on = on and true or false
+	Fight.autoZenkaiOn = on
+	Fight.zenkaiNext = 0
+	-- turning off cancels any pending verify so the backup path can't fire later
+	Fight.zenkaiCheck = nil
+	if on then
+		Fight.startZenkaiLoop()
+	end
 end
 
 function Fight.blastBeat(now)
@@ -10650,14 +10808,11 @@ end
 	end, "bolt")
 	Fight.autoTrainSub = autoTrainSub
 
-	addSwitchRow(8, "Auto Zenkai", "presses ZENKAI when all stats maxed", function()
+	addSwitchRow(8, "Auto Zenkai", "presses ZENKAI when all stats maxed - boot:" .. tostring(Fight.bootZenkaiPersist or "?"), function()
 		return Fight.autoZenkaiOn
 	end, function(on)
-		Fight.autoZenkaiOn = on
-		Fight.zenkaiNext = 0
-		-- turning off cancels any pending verify so the backup remote can't fire later
-		Fight.zenkaiCheck = nil
-		end, "aura")
+		Fight.setAutoZenkai(on)
+	end, "aura")
 
 	local partySpamSub = addSwitchRow(9, "Party Spam", "keeps inviting everyone to your party (private servers)", function()
 		return Fight.partySpamOn
@@ -10665,6 +10820,13 @@ end
 		Fight.setAutoPartySpam(on)
 	end, "party")
 	Fight.partySpamSub = partySpamSub
+
+	addSwitchRow(10, "Best Form", "auto-train transforms to your best training mode first", function()
+		return Fight.trainFormOn
+	end, function(on)
+		Fight.trainFormOn = on and true or false
+		Fight.atFormAt = nil
+	end, "orb")
 
 	-- input actions through the proven dispatcher (tap and hold variants)
 	local function dispFire(key, state)
@@ -10781,7 +10943,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.95",
+		version = "v18.96",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -10793,6 +10955,7 @@ end
 			pcall(Fight.stopAutoTrain)
 			Fight.autoTrainOn = false
 			Fight.autoZenkaiOn = false
+			Fight.trainFormOn = false
 			Fight.afkKeepAlive = false
 			Fight.partySpamOn = false
 			Fight.rechargeOn = false
@@ -10809,6 +10972,7 @@ end
 			end)
 			pcall(UmbraClearResume)
 			pcall(UmbraClearResume, UMBRA_RESUME_CHARGE)
+			pcall(UmbraClearResume, UMBRA_RESUME_ZENKAI)
 			pcall(UmbraQueueClose)
 			pcall(function()
 				Fight.stopCharge("destroyed")
@@ -10879,6 +11043,14 @@ end
 		pcall(Fight.acStart)
 		if Fight.acToken ~= nil then
 			UmbraClearResume(UMBRA_RESUME_CHARGE)
+		end
+	end
+	-- AUTO ZENKAI: start the spawned worker from THIS (full-identity) thread and clear its marker the
+	-- same way, so a hop that restored the flag actually runs the presses on the new server
+	if Fight.autoZenkaiOn then
+		pcall(Fight.setAutoZenkai, true)
+		if Fight.zenkaiLoop then
+			UmbraClearResume(UMBRA_RESUME_ZENKAI)
 		end
 	end
 	-- same contract for the beat-driven toggles: their flags are already restored by UmbraLoad and
