@@ -5673,7 +5673,8 @@ local DODGE = {
 	recMaxCalls = 16,  -- : most distinct remotes ever stored, and the only ones under Communication
 	recMaxPress = 3,   -- : most calls fired per press, so a wrong learn can never flood the server
 	recBackfill = 1.0, -- : how far back into the call ring a learn window looks for the onset
-	blastLockOnlyUI = true,  -- : Auto Blast needs Ultra Instinct on (lock + fire); false = legacy free-fire
+	blastLockOnlyUI = false, -- : v18.98: Auto Blast is FREE-STANDING (its old gate read Dodge.enabled,
+	                           --   false until arm() ran -> the feature silently self-stopped; true = old lock-era rule)
 	camAimTime = 0.12,       -- s: camera snap-tween onto the target before locking
 	camAimRefresh = 10,      -- st: how far the target moves to re-issue the snap tween
 	reLockDeg = 25,          -- deg: camera off-target by this while locked = the game dropped the lock
@@ -8222,9 +8223,8 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 	-- a blast loop that died quietly is indistinguishable from a feature that stopped: if the switch is
 	-- on and the loop has not ticked for 3 s, start a fresh one and count the revival
 	-- Auto Blast lives here now: the beat is the only scheduler this client is known to keep running
-	if Fight.blastOn then
-		pcall(Fight.blastBeat, now)
-	end
+	-- AUTO BLAST moved to its own spawned worker (Fight.startBlastLoop): on the raw callback thread the
+	-- player/state reads threw "lacking capability Plugin" inside pcall = the feature detected nobody.
 	if Fight.smashOn then
 		pcall(Fight.smashBeat, now)
 	end
@@ -8570,7 +8570,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.98",
+		version = "v18.99",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10423,6 +10423,23 @@ function Fight.installBlastAim()
 	Fight.blastAimNote = "patch installed"
 	return true
 end
+function Fight.startBlastLoop()
+	if Fight.blastLoop then
+		return
+	end
+	Fight.blastLoop = true
+	task.spawn(function()
+		while Fight.blastOn do
+			local ok, err = pcall(Fight.blastBeat, os.clock())
+			if not ok and (Fight.blastLoopErrAt or 0) + 3 < os.clock() then
+				Fight.blastLoopErrAt = os.clock()
+				print("[UmbraX] BLAST LOOP ERROR: " .. tostring(err))
+			end
+			task.wait(0.05)
+		end
+		Fight.blastLoop = false
+	end)
+end
 function Fight.blastBeat(now)
 	local cfgB = Fight.cfg or {}
 	if not Fight.blastOn then
@@ -10716,23 +10733,45 @@ end
 	blastClick.MouseLeave:Connect(function()
 		tw(blastRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	onTap(blastClick, function()
-		Fight.blastOn = not Fight.blastOn
-		local on = Fight.blastOn
-		paintBlastSwitch(on)
-		if on then
+	-- v18.98 press-paint wiring (his UI rule): the knob flips the frame the finger LANDS; the feature
+	-- work runs on release; a drag cancels the intent, so scrolling never toggles this row.
+	local blastIntent = nil
+	blastClick.InputBegan:Connect(function()
+		blastIntent = not (Fight.blastOn and true or false)
+		paintBlastSwitch(blastIntent)
+	end)
+	blastClick.InputChanged:Connect(function()
+		blastIntent = nil
+	end)
+	local function blastRelease()
+		local want = blastIntent
+		blastIntent = nil
+		if want == nil then
+			return
+		end
+		Fight.blastOn = want
+		if want then
 			Fight.blastTickN = 0
 			Fight.blastStart()
+			Fight.startBlastLoop()
 			Fight.blastNote = Fight.dispatcher() and "armed" or "no dispatcher here"
 		else
 			-- stop on the same tap: release any held Q and the lock-on X, clear the lock
 			Fight.stopBlast()
 		end
 		if blastSub.Parent then
-			blastSub.Text = on and "On: aimed blasts, no lock-on needed" or "Off"
+			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
 		end
 		pcall(UmbraSave)
+	end
+	blastClick.InputEnded:Connect(blastRelease)
+	blastClick.MouseButton1Down:Connect(function()
+		if blastIntent == nil then
+			blastIntent = not (Fight.blastOn and true or false)
+			paintBlastSwitch(blastIntent)
+		end
 	end)
+	blastClick.MouseButton1Click:Connect(blastRelease)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -10991,7 +11030,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.98",
+		version = "v18.99",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -11105,6 +11144,7 @@ end
 	-- the heartbeat beat acts on them; blast just needs its keys re-armed, party spam its loop
 	if Fight.blastOn then
 		pcall(Fight.blastStart)
+		pcall(Fight.startBlastLoop)
 	end
 	if Fight.partySpamOn then
 		pcall(Fight.setAutoPartySpam, true)
