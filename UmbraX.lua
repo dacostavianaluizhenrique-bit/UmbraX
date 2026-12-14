@@ -5624,6 +5624,9 @@ local DODGE = {
 	acSample = 0.15, -- : s between reads inside the charge loop
 	recLowPct = 10,
 	blastEvery = 0.08,   -- : s between ki blasts (capture 35: manual fire was ~0.06-0.15s apart)
+	blastDiskScan = 0.20,    -- s: incoming-disk rescan cadence
+	blastDiskGrab = 150,     -- st: track disk-like projectiles inside this radius
+	blastDiskPattern = "disk",-- name substring marking a destructo-disk-type projectile
 	blastSmart = true,   -- : only fire while someone is threatening him (false = fire always)
 	blastFireAlways = false,-- : true = shoot even with no fight (the old always-on behaviour)
 	smashEvery = 0.3,    -- s between Defense Smash presses while the toggle is on
@@ -8566,7 +8569,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.96",
+		version = "v18.97",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -8944,6 +8947,7 @@ function Fight.blastStart()
 		return false
 	end
 	Fight.blastNote = "armed"
+	pcall(Fight.installBlastAim)
 	return true
 end
 
@@ -10282,6 +10286,132 @@ function Fight.setAutoZenkai(on)
 	end
 end
 
+-- v18.97 BLAST AIM: the kiblast wire takes a target COORDINATE and the server flies the blast there
+-- (game_dumps/KiBlast_full.lua:162). So aim = choosing a point, nothing else. These helpers own the
+-- point: incoming-disk scan -> priority (disk first), and ONE class patch on KiBlastState.launch
+-- that hands the game's own launch a light fake lock-target ({FindFirstChild, Position} - the ONLY
+-- two reads it makes). The game then builds+signs+sends its own normal packet at our coordinate.
+-- No lock-on key, no camera, no hand-made packets (the raw-struct send throws on Delta).
+function Fight.blastDiskScan(now)
+	local cfgB = Fight.cfg or {}
+	Fight.diskLast = Fight.diskLast or 0
+	if now - Fight.diskLast < (cfgB.blastDiskScan or 0.20) then
+		return Fight.diskList or {}
+	end
+	Fight.diskLast = now
+	local list = Fight.diskList or {}
+	for k in pairs(list) do
+		list[k] = nil
+	end
+	local hrp = nil
+	pcall(function() hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") end)
+	if not hrp then
+		Fight.diskList = list
+		return list
+	end
+	local grab = cfgB.blastDiskGrab or 150
+	local pat
+	pcall(function() pat = string.lower(cfgB.blastDiskPattern or "disk") end)
+	pat = pat or "disk"
+	local function consider(inst)
+		local ok, part = pcall(function() return inst:IsA("BasePart") end)
+		if not (ok and part) then
+			part = inst:FindFirstChildWhichIsA("BasePart")
+		else
+			part = inst
+		end
+		if not part or not part.Position then
+			return
+		end
+		local d = (part.Position - hrp.Position).Magnitude
+		if d > grab then
+			return
+		end
+		local vel = part.AssemblyLinearVelocity or Vector3.zero
+		local toward = vel.Magnitude > 1 and vel:Dot(hrp.Position - part.Position) > 0
+		if toward or d < grab * 0.35 then
+			table.insert(list, {p = part, d = d})
+		end
+	end
+	pcall(function()
+		for _, nm in ipairs(workspace:GetChildren()) do
+			if string.find(string.lower(nm), pat) then
+				consider(nm)
+			end
+		end
+		local cam = workspace.CurrentCamera
+		if cam then
+			for _, d1 in ipairs(cam:GetChildren()) do
+				if string.find(string.lower(d1.Name), pat) then
+					consider(d1)
+				end
+				for _, d2 in ipairs(d1:GetChildren()) do
+					if string.find(string.lower(d2.Name), pat) then
+						consider(d2)
+					end
+				end
+			end
+		end
+	end)
+	table.sort(list, function(x, y)
+		return x.d < y.d
+	end)
+	Fight.diskList = list
+	return list
+end
+-- the point the next blast must fly to, priority order, LIVE at fire time (never a beat-old value)
+function Fight.blastAimSource()
+	local cfgB = Fight.cfg or {}
+	local disks = Fight.blastDiskScan(os.clock())
+	local e = disks[1]
+	if e and e.p and e.p.Parent then
+		return e.p.Position
+	end
+	if Fight.blastTarget and Fight.blastTarget.pos then
+		return Fight.blastTarget.pos
+	end
+	local lk = Fight.lock
+	if lk and lk.pos then
+		return lk.pos
+	end
+	return nil
+end
+function Fight.installBlastAim()
+	if Fight.blastAimOK then
+		return true
+	end
+	local okK, KB = pcall(function() return require(game:GetService("ReplicatedStorage").Client.Input.PlayerInputHandler.CharacterSkills.KiBlastState) end)
+	if not (okK and type(KB) == "table") then
+		Fight.blastAimNote = "KiBlastState not reachable"
+		return false
+	end
+	local real = rawget(KB, "launch")
+	if type(real) ~= "function" then
+		Fight.blastAimNote = "launch hidden (minvars)"
+		return false
+	end
+	KB.launch = function(self, c, ...)
+		local pos = Fight.blastAimSource()
+		if pos and c then
+			local prev = c.lockOnTarget
+			c.lockOnTarget = {
+				FindFirstChild = function(_, _n) return nil end,
+				Position = pos,
+			}
+			local okL = pcall(real, self, c, ...)
+			c.lockOnTarget = prev
+			if okL then
+				Fight.blastAimHits = (Fight.blastAimHits or 0) + 1
+				Fight.blastAimNote = "aimed live x" .. tostring(Fight.blastAimHits)
+				return
+			end
+		end
+		pcall(real, self, c, ...)
+	end
+	Fight.blastAimOK = true
+	Fight.blastAimNote = "patch installed"
+	return true
+end
 function Fight.blastBeat(now)
 	local cfgB = Fight.cfg or {}
 	if not Fight.blastOn then
@@ -10324,22 +10454,25 @@ function Fight.blastBeat(now)
 			})
 		end)
 	end
-	-- Auto Blast only fights while Ultra Instinct is on: without the dodge, locking+shooting is not
-	-- wanted (and "it locks but never fires" was exactly this case). blastFireAlways still overrides.
+	-- Gate kept from the lock era: blast only fights while Ultra Instinct (the dodge) is on, so it
+	-- never shoots while naked. blastFireAlways still overrides. Locking itself is GONE (v18.97).
 	if (cfgB.blastLockOnlyUI ~= false) and not Dodge.enabled and cfgB.blastFireAlways ~= true then
 		Fight.stopBlast()
 		return
 	end
-	-- FIRE ANYWAY: the unconditional press is the logic that worked. The lock is a different key with a
-	-- different pending release, so it can never gate a Q press the way the shared slot did.
+	-- v18.97: NO LOCK-ON ANYMORE. The proven aim channel is the KiBlastState.launch patch: the game
+	-- sends its own packet, our patch swaps in a live coordinate at fire time. Camera and X key are
+	-- never touched. Fire while a threat exists or while incoming disks are tracked.
 	local th = nil
 	if cfgB.blastSmart ~= false then
 		th = Fight.threatNow()
 	end
 	Fight.blastTarget = th
-	-- fire only in a real fight; but once we are locked we keep firing at that target even if the
-	-- nearest-threat read momentarily blinks, so the lock never cycles on and off
-	if th == nil and not Fight.lock and cfgB.blastFireAlways ~= true and cfgB.blastSmart ~= false then
+	if not Fight.blastAimOK then
+		pcall(Fight.installBlastAim)
+	end
+	local disks = Fight.blastDiskScan(now)
+	if th == nil and #disks == 0 and cfgB.blastFireAlways ~= true and cfgB.blastSmart ~= false then
 		Fight.blastTickN = (Fight.blastTickN or 0) + 1
 		if now >= (Fight.blastNextShow or 0) then
 			Fight.blastNextShow = now + 1
@@ -10349,146 +10482,6 @@ function Fight.blastBeat(now)
 			end
 		end
 		return
-	end
-
-	-- keep the lock STICKY: hold onto whoever we locked until that player is gone or dead. Re-targeting
-	-- just because a different name became nearest is exactly the lock/unlock thrash he reported.
-	local lk = Fight.lock
-	if lk then
-		local r = nil
-		local alive = false
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr.Name == lk.name and plr.Character then
-				-- check character is still in workspace (not just if it exists)
-				if plr.Character.Parent == workspace then
-					r = plr.Character:FindFirstChild("HumanoidRootPart")
-					local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-					if r and hum and hum.Health > 0 then
-						alive = true
-						lk.pos = r.Position
-						lk.hpLast = hum.Health
-						break
-					end
-				end
-				r = nil
-			end
-		end
-		if not alive then
-			-- locked target left, died, or character removed from workspace: release the X key once and drop the lock
-			local xkey = Fight.controlKey("LockOn")
-			if xkey then
-				pcall(function()
-					f(s, nil, false, {
-						KeyCode = xkey,
-						IsMobile = true,
-						UserInputState = Enum.UserInputState.End,
-					})
-				end)
-			end
-			Fight.lock = nil
-			Fight.blastLocked = nil
-			lk = nil
-		end
-	end
-
-	-- ONE-SHOT LOCK SEQUENCE (his spec): aim the camera onto the target FIRST, press X, then STOP
-	-- touching the camera and let the game's built-in lock-on hold it. The old code pressed X once and
-	-- then lerped the camera every beat forever, which fought the engine's own lock so it never
-	-- latched ("it doesn't lock"). State lives on Fight.lock.st = aim -> press -> done.
-	if th and not Fight.lock then
-		Fight.lock = {
-			name = th.name, t0 = now, pos = th.pos, hp0 = Fight.targetHP(th.name) or 100,
-			st = "aim",
-		}
-		Fight.blastLocked = th.name
-	end
-	lk = Fight.lock
-	if lk then
-		-- never let the aim tween outlive the aim phase: left running it would overwrite the game's own
-		-- locked camera, which is exactly what made it never latch.
-		if lk.st ~= "aim" and lk.tween then
-			Fight.camAimStop(lk.tween)
-			lk.tween = nil
-		end
-		if lk.st == "aim" then
-			if cfgB.blastTurn ~= false then
-				if not lk.tween or not lk.aimedAt
-					or (lk.pos - lk.aimedAt).Magnitude > (cfgB.camAimRefresh or 10) then
-					Fight.camAimStop(lk.tween)
-					lk.tween = Fight.camAimTween(lk.pos, cfgB.camAimTime or 0.12)
-					lk.aimedAt = lk.pos
-				end
-			end
-			-- press X once the view is on them (or after a short timeout). If blastTurn is off we do not
-			-- drive the camera at all, so trip X immediately and let his own aim lock.
-			if cfgB.blastTurn == false
-				or Fight.camOnTarget(lk.pos, cfgB.blastLockAimDeg or 12)
-				or now - lk.t0 > (cfgB.blastLockAimTimeout or 0.6) then
-				local xkey = Fight.controlKey("LockOn")
-				if xkey ~= nil then
-					Fight.camAimStop(lk.tween)
-					lk.tween = nil
-					pcall(function()
-						f(s, nil, false, {
-							KeyCode = xkey,
-							IsMobile = true,
-							UserInputState = Enum.UserInputState.Begin,
-						})
-					end)
-					lk.st = "press"
-					lk.pressAt = now
-				else
-					lk.st = "done"
-					lk.lockedAt = now
-				end
-			end
-		elseif lk.st == "press" then
-			-- X held for the latch; the camera is already handed back, so do not aim during the hold
-			if now - (lk.pressAt or now) >= (cfgB.lockHold or 0.3) then
-				local xkey = Fight.controlKey("LockOn")
-				if xkey ~= nil then
-					pcall(function()
-						f(s, nil, false, {
-							KeyCode = xkey,
-							IsMobile = true,
-							UserInputState = Enum.UserInputState.End,
-						})
-					end)
-				end
-				lk.st = "done"
-				lk.lockedAt = now
-			end
-		else
-			-- done: the built-in lock should be holding the camera on the target. If it drifts off them
-			-- for a beat the game dropped the lock - clear it so the NEXT beat re-aims and re-locks onto
-			-- whoever is the threat now. The old code stayed "done" forever and only ever pressed X once,
-			-- so losing a lock meant never locking again (his "wont lock more than once").
-			if not lk.lockedAt then
-				lk.lockedAt = now
-			end
-			if not Fight.camOnTarget(lk.pos, cfgB.reLockDeg or 25) then
-				if not lk.offAt then
-					lk.offAt = now
-				elseif (now - lk.offAt > (cfgB.reLockWait or 0.5))
-					and (now - lk.lockedAt > (cfgB.lockGrace or 0.9)) then
-					local xkey = Fight.controlKey("LockOn")
-					if xkey ~= nil then
-						pcall(function()
-							f(s, nil, false, {
-								KeyCode = xkey,
-								IsMobile = true,
-								UserInputState = Enum.UserInputState.End,
-							})
-						end)
-					end
-					Fight.lock = nil
-					Fight.blastLocked = nil
-					lk = nil
-				end
-			else
-				lk.offAt = nil
-			end
-		end
 	end
 	if now - (Fight.blastLastFire or 0) < (cfgB.blastEvery or 0.08) then
 		return
@@ -10700,7 +10693,7 @@ end
 			Fight.stopBlast()
 		end
 		if blastSub.Parent then
-			blastSub.Text = on and "On: fights back" or "Off"
+			blastSub.Text = on and "On: aimed blasts, no lock-on needed" or "Off"
 		end
 		pcall(UmbraSave)
 	end)
@@ -10943,7 +10936,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.96",
+		version = "v18.97",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
