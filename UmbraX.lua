@@ -3560,7 +3560,6 @@ Fight.trainKiOn = false     -- driven by Auto Train (was the old Train Ki toggle
 Fight.trainCombatOn = false -- driven by Auto Train (was the old Train Combat toggle)
 Fight.autoTrainOn = false   -- Training > Auto Train (trains the lowest stat)
 Fight.autoZenkaiOn = false  -- Training > Auto Zenkai (fires ZENKAI when all stats maxed)
-Fight.trainFormOn = false   -- Auto Best Training Form: transform to best owned training boost before training
 Fight.blastNote = "auto blast off"
 Fight.note = "not scanning"
 Fight.wide = {}
@@ -8329,7 +8328,6 @@ function UmbraSave()
 		string.format("blast=%s", tostring(Fight.blastOn and true or false)),
 		string.format("autotrain=%s", tostring(Fight.autoTrainOn and true or false)),
 		string.format("autozenkai=%s", tostring(Fight.autoZenkaiOn and true or false)),
-		string.format("trainform=%s", tostring(Fight.trainFormOn and true or false)),
 		string.format("partyspam=%s", tostring(Fight.partySpamOn and true or false)),
 		string.format("ultra=%s", tostring(Dodge.enabled and true or false)),
 	}
@@ -8391,9 +8389,6 @@ function UmbraLoad()
 	end
 	if nums.autozenkai == "true" then
 		Fight.autoZenkaiOn = true
-	end
-	if nums.trainform == "true" then
-		Fight.trainFormOn = true
 	end
 	if nums.partyspam == "true" then
 		Fight.partySpamOn = true
@@ -8541,7 +8536,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.96",
+		version = "v18.95",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9813,18 +9808,6 @@ function Fight.autoTrainWork(now)
 	local target = Fight.autoTrainTarget
 	Fight.autoTrainCur = target
 	if target then
-		-- BEST TRAINING FORM: when toggled on, auto-train transforms into the owned mode with the
-		-- highest training multiplier before pressing anything, then waits until it lands. This never
-		-- stops training; it just refuses to press while the transform hasn't landed yet.
-		local okF, formUp = pcall(Fight.ensureTrainingForm)
-		if not okF then
-			Fight.autoTrainNote = "training form error: " .. tostring(formUp)
-		elseif not formUp then
-			if Fight.autoTrainSub and Fight.autoTrainSub.Parent then
-				Fight.autoTrainSub.Text = "training form " .. (Fight.autoTrainTarget or "?") .. " - transforming.."
-			end
-			return
-		end
 		Fight.autoTrainPress(target)
 	end
 	if Fight.autoTrainSub and Fight.autoTrainSub.Parent then
@@ -9840,111 +9823,7 @@ end
 -- DIRECT training press: fire the target stat's action through the game's own dispatcher, right here in
 -- the worker's spawned thread. The old method set flags and let the Heartbeat beats press them - those
 -- beats ran on the low-identity callback thread and died with "lacking capability Plugin". This does not.
-function Fight.ownedModeNames()
-	local out = {}
-	pcall(function()
-		local mf = LocalPlayer.Stats:FindFirstChild("Mode")
-		if mf then
-			for _, c in ipairs(mf:GetChildren()) do
-				out[c.Name] = true
-			end
-		end
-	end)
-	return out
-end
-
-function Fight.activeModeName()
-	local st
-	pcall(function()
-		local ch = LocalPlayer.Character
-		if ch then
-			local sf = ch:FindFirstChild("State")
-			local am = sf and sf:FindFirstChild("ActiveMode")
-			vst = am and am.Value or nil
-		end
-	end)
-	return vst
-end
-
-function Fight.bestTrainingForm()
-	local owned = Fight.ownedModeNames()
-	local best, bestWall = nil, 0
-	for key, w in pairs(TRAIN_FORMS) do
-		if owned[key] and w > bestWall then
-			best, bestWall = key, w
-		end
-	end
-	return best
-end
-
-local function transformKey()
-	local cl
-	local ok = pcall(function()
-		cl = require(game:GetService("ReplicatedStorage").Modules.Client.Input.ControlList)
-	end)
-	if ok and type(cl) == "table" then
-		local row = cl.Transform
-		local ins = type(row) == "table" and row.Inputs
-		local kb = type(ins) == "table" and ins.Keyboard
-		if type(kb) == "table" and kb.Input1 ~= nil then
-			return kb.Input1
-		end
-	end
-	return Enum.KeyCode.B
-end
-
-local tapTransformKey = (function()
-	local f, s = Fight.dispatcher()
-	return function()
-		local k = transformKey()
-		pcall(function()
-			f(s, nil, false, { KeyCode = k, IsMobile = true, UserInputState = Enum.UserInputState.Begin })
-		end)
-		task.delay(0.06, function()
-			pcall(function()
-				f(s, nil, false, { KeyCode = k, IsMobile = true, UserInputState = Enum.UserInputState.End })
-			end)
-		end)
-	end
-end)()
-
-function Fight.ensureTrainingForm()
-	local best = Fight.bestTrainingForm()
-	if not best then
-		return false
-	end
-	if Fight.autoTrainCur == best then
-		return true
-	end
-	local now = os.clock()
-	if not Fight.atFormKey or now - Fight.atFormKey >= 3 then
-		Fight.atFormKey = now
-		pcall(function()
-			net():InvokeServer("Equip", best)
-		end)
-		task.delay(0.35, tapTransformKey)
-		return false
-	end
-	return false
-end
-
--- form-wanted worker: keeps desired transform up
-local function formMaintainLoop()
-	while Fight.autoTrainOn and not Fight.autoTrainAt do
-		task.wait(0.05)
-	end
-end
-task.spawn(function()
-	while true do
-		pcall(function()
-			if Fight.trainFormOn and Fight.autoTrainOn then
-				Fight.ensureTrainingForm()
-			end
-		end)
-		task.wait(0.4)
-	end
-end)()
-
+function Fight.autoTrainPress(target)
 	local cfgB = Fight.cfg or {}
 	local action = (target == "Ki") and "KiBlast" or (target == "Defense") and "DefenseSmash" or "Combat"
 	local key = Fight.controlKey(action)
@@ -10902,7 +10781,7 @@ end
 	}, list)
 
 	api = {
-		version = "v18.96",
+		version = "v18.95",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
