@@ -8590,7 +8590,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.3",
+		version = "v19.4",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11441,7 +11441,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.3",
+		version = "v19.4",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
