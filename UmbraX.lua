@@ -1472,11 +1472,11 @@ local function makeWindow(cfg)
 		ZIndex = 3,
 	}, handle)
 
-	-- full-handle drag surface; title and buttons are created after it and
-	-- sit above it, so they keep receiving their own clicks
+	-- full-handle drag surface, but STOPPING short of the title buttons (X / - / diamond live at the right).
+	-- A surface spanning the whole handle swallows the corner buttons' input on Delta, so close/min died.
 	local surface = new("TextButton", {
 		Name = "DragSurface",
-		Size = UDim2.new(1, 0, 1, 0),
+		Size = UDim2.new(1, -84, 1, 0),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = "",
@@ -1701,10 +1701,23 @@ local function makeWindow(cfg)
 		end)
 	end
 
-	minBtn.MouseButton1Click:Connect(function()
+	-- fire on BOTH press and click (gui:Destroy is idempotent, so a double is harmless). On Delta the
+	-- click-only path was unreliable; a real tap on the button now closes it no matter which signal fires.
+	local function doMin()
 		setMin(not isMin)
+	end
+	minBtn.MouseButton1Click:Connect(doMin)
+	minBtn.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			doMin()
+		end
 	end)
 	closeBtn.MouseButton1Click:Connect(close)
+	closeBtn.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			close()
+		end
+	end)
 	attachDrag(win, surface)
 
 	-- entrance: it drops in from slightly below, scales up with a soft overshoot, then the rows fade in
