@@ -11163,7 +11163,14 @@ end
 	blastClick.InputChanged:Connect(function()
 		blastIntent = nil
 	end)
-	local function blastRelease()
+	local function blastRelease(input)
+		-- SCROLL veto: the GuiScrollingFrame swallows this button's own InputChanged during a scroll, so the
+		-- intent isn't cancelled by it. Check the global per-touch flag instead: a touch that moved is a
+		-- scroll, never a click. A normal tap (didn't move) is unaffected -> button still works.
+		if input and DRAGGED_INPUT[input] then
+			blastIntent = nil
+			return
+		end
 		local want = blastIntent
 		blastIntent = nil
 		if want == nil then
@@ -11283,7 +11290,13 @@ end
 			lastRun = os.clock()
 			paint(painted)
 		end
-		local function releaseRun()
+		local function releaseRun(input)
+			-- SCROLL veto: the frame swallows the button's own InputChanged during a scroll, so check the
+			-- global per-touch flag. A moved touch = scroll, not a click -> cancel. Normal taps unaffected.
+			if input and DRAGGED_INPUT[input] then
+				painted = nil
+				return
+			end
 			local want = painted
 			painted = nil
 			if want == nil then
@@ -11298,8 +11311,8 @@ end
 		click.InputChanged:Connect(function()
 			painted = nil
 		end)
-		click.InputEnded:Connect(function()
-			releaseRun()
+		click.InputEnded:Connect(function(input)
+			releaseRun(input)
 		end)
 		click.MouseButton1Down:Connect(pressPaint)
 		click.MouseButton1Click:Connect(releaseRun)
