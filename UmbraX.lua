@@ -47,11 +47,9 @@ do
 	local g = (type(getgenv) == "function") and getgenv() or _G
 	g.__umbraBootAt = os.clock()
 	g.__umbraBootPlace = game.PlaceId
-	-- a fresh boot means the user wants the tool running again: clear any "closed" cancel flag AND stale
-	-- close TIME left in this VM by a previous panel close (or a purge-destroy), so hop-to-hop autoload
-	-- works normally. A genuine close re-stamps __umbraClosedAt after this runs.
+	-- a fresh boot means the user wants the tool running again: clear any "closed" cancel flag left
+	-- in this VM by a previous panel close, so hop-to-hop autoload works normally again
 	g.__umbraClosed = nil
-	g.__umbraClosedAt = nil
 end
 local UMBRA_RAW = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX.lua"
 -- transient resume markers, one self-destructing flat file per feature: armed ONLY when a hop is
@@ -878,75 +876,6 @@ local function onTap(btn, fn, maxHold, silent)
 			pending = pending + 1
 			fire(nil, nil)
 		end)
-	end)
-end
-
--- UNIFIED TOGGLE WIRING. Every on/off switch uses this so all react IDENTICALLY: the knob PRE-VIEWS the
--- new state on press (via the caller's animated paint), the real commit + persistence run on RELEASE, a
--- touch that DRAGGED is a scroll and NEVER commits (reverts the preview), and OFF is immediate/unconditional.
--- Action buttons (min/close/ball) stay on onTap - they are not toggles.
-local function bindToggle(click, getOn, paint, commit)
-	local painted, downX, downY = nil, nil, nil
-	local function isPtr(input)
-		local ut = input and input.UserInputType
-		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
-	end
-	local function press(x, y)
-		if painted ~= nil then return end -- one preview per touch even if Down+Began both arrive
-		painted = not (getOn() and true or false)
-		downX, downY = x, y
-		paint(painted)
-	end
-	local function revert()
-		painted = nil
-		paint(getOn() and true or false)
-	end
-	-- true if THIS touch physically traveled past the tap tolerance (a scroll/drag)
-	local function traveled(input)
-		if input and DRAGGED_INPUT[input] then
-			return true
-		end
-		if downX and input and input.Position then
-			local dx, dy = input.Position.X - downX, input.Position.Y - downY
-			if (dx * dx + dy * dy) > 121 then
-				return true
-			end
-		end
-		return false
-	end
-	local function release(input)
-		-- cancel ONLY on a real scroll (traveled), never on a micro-move of a normal tap -> no twitch.
-		if painted ~= nil and traveled(input) then
-			revert()
-			return
-		end
-		local want = painted
-		painted = nil
-		if want == nil then
-			return
-		end
-		commit(want)
-	end
-	pcall(function()
-		click.InputBegan:Connect(function(input)
-			if isPtr(input) then
-				local p = input.Position
-				press(p and p.X, p and p.Y)
-			end
-		end)
-		click.MouseButton1Down:Connect(function(x, y)
-			if painted == nil then press(x, y) end
-		end)
-		click.InputChanged:Connect(function(input)
-			local ut = input and input.UserInputType
-			if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then return end
-			-- only a DRAG cancels the preview; a still/normal tap is left alone (kills the flicker)
-			if painted ~= nil and traveled(input) then
-				revert()
-			end
-		end)
-		click.InputEnded:Connect(release)
-		click.MouseButton1Click:Connect(function() release(nil) end)
 	end)
 end
 
@@ -8731,23 +8660,25 @@ local buildOk, buildErr = pcall(function()
 	toggleClick.MouseLeave:Connect(function()
 		tw(toggleRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	bindToggle(toggleClick, function() return toggleState.on end, function(on)
+	onTap(toggleClick, function()
+		toggleState.on = not toggleState.on
+		local on = toggleState.on
+		if on then
+			Dodge.arm()
+		else
+			Dodge.disarm()
+		end
 		tw(knob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
 		tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
 		tw(trackStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
-		tw(toggleSub, 0.16, { TextColor3 = on and T.text or T.sub })
 		toggleSub.Text = on and "On: dodges attacks" or "Off"
-	end, function(on)
-		toggleState.on = on
-		if on then
-			Dodge.arm()
-		else
-			Dodge.disarm()
+		if not on then
 			Dodge.lastCause = nil
 		end
+		toggleSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
 	end)
 	-- remember across reloads/hops: restored ON means the switch paints on AND the dodge is armed
@@ -8817,16 +8748,16 @@ local buildOk, buildErr = pcall(function()
 		AutoButtonColor = false,
 		ZIndex = 5,
 	}, avoidRow)
-	bindToggle(avoidClick, function() return Dodge.avoidEnabled end, function(on)
+	onTap(avoidClick, function()
+		Dodge.avoidEnabled = not Dodge.avoidEnabled
+		local on = Dodge.avoidEnabled
 		tw(avoidKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
 		tw(avoidTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
 		tw(avoidStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
-		tw(avoidSub, 0.16, { TextColor3 = on and T.text or T.sub })
-	end, function(on)
-		Dodge.avoidEnabled = on
+		avoidSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
 	end)
 	-- remember across reloads/hops: paint the restored state immediately
@@ -11139,18 +11070,18 @@ end
 	chargeClick.MouseLeave:Connect(function()
 		tw(chargeRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	bindToggle(chargeClick, function() return Fight.rechargeOn end, function(on)
+	onTap(chargeClick, function()
+		local on = not (Fight.rechargeOn and true or false)
+		-- state + worker + resume marker + queued payload + settings all flip in one place, so the
+		-- autoload logic can never disagree with what the switch shows
+		pcall(Fight.setAutoCharge, on)
 		tw(chargeKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
 		tw(chargeTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
 		tw(chargeStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
-		tw(chargeSub, 0.16, { TextColor3 = on and T.text or T.sub })
-	end, function(on)
-		-- state + worker + resume marker + queued payload + settings all flip in one place, so the
-		-- autoload logic can never disagree with what the switch shows
-		pcall(Fight.setAutoCharge, on)
+		chargeSub.TextColor3 = on and T.text or T.sub
 		pcall(Fight.paint)
 	end)
 
@@ -11200,13 +11131,12 @@ end
 	}, blastTrack)
 	new("UICorner", { CornerRadius = UDim.new(0, 7) }, blastKnob)
 	local function paintBlastSwitch(on)
-		tw(blastKnob, 0.16, {
-			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
-			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
-		})
-		tw(blastTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
-		tw(blastStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
-		tw(blastSub, 0.16, { TextColor3 = on and T.text or T.sub })
+		blastKnob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+		blastKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
+		blastTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
+		blastStroke.Transparency = on and 0.9 or 0.4
+		blastStroke.Color = on and T.white or T.ghost
+		blastSub.TextColor3 = on and T.text or T.sub
 	end
 	paintBlastSwitch(Fight.blastOn and true or false)
 	local blastClick = new("TextButton", {
@@ -11223,20 +11153,43 @@ end
 	blastClick.MouseLeave:Connect(function()
 		tw(blastRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	-- Unified via bindToggle: press-preview, animated both ways, scroll-veto, immediate commit on release.
-	bindToggle(blastClick, function() return Fight.blastOn end, paintBlastSwitch, function(want)
+	-- v18.98 press-paint wiring (his UI rule): the knob flips the frame the finger LANDS; the feature
+	-- work runs on release; a drag cancels the intent, so scrolling never toggles this row.
+	local blastIntent = nil
+	blastClick.InputBegan:Connect(function()
+		blastIntent = not (Fight.blastOn and true or false)
+		paintBlastSwitch(blastIntent)
+	end)
+	blastClick.InputChanged:Connect(function()
+		blastIntent = nil
+	end)
+	local function blastRelease()
+		local want = blastIntent
+		blastIntent = nil
+		if want == nil then
+			return
+		end
 		Fight.blastOn = want
 		if want then
 			Fight.blastTickN = 0
 			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
 		else
+			-- stop on the same tap: release the held Q, kill the loop/bus
 			Fight.abStop()
 		end
 		if blastSub.Parent then
 			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
 		end
 		pcall(UmbraSave)
+	end
+	blastClick.InputEnded:Connect(blastRelease)
+	blastClick.MouseButton1Down:Connect(function()
+		if blastIntent == nil then
+			blastIntent = not (Fight.blastOn and true or false)
+			paintBlastSwitch(blastIntent)
+		end
 	end)
+	blastClick.MouseButton1Click:Connect(blastRelease)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -11300,13 +11253,12 @@ end
 		}, track)
 		new("UICorner", { CornerRadius = UDim.new(0, 7) }, knob)
 		local function paint(on)
-			tw(knob, 0.16, {
-				Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
-				BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
-			})
-			tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
-			tw(stroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
-			tw(sub, 0.16, { TextColor3 = on and T.text or T.sub })
+			knob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+			knob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
+			track.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
+			stroke.Transparency = on and 0.9 or 0.4
+			stroke.Color = on and T.white or T.ghost
+			sub.TextColor3 = on and T.text or T.sub
 		end
 		paint(getOn() and true or false)
 		local click = new("TextButton", {
@@ -11323,12 +11275,34 @@ end
 		click.MouseLeave:Connect(function()
 			tw(row, 0.2, { BackgroundColor3 = T.panel })
 		end)
-		-- Unified via bindToggle - identical to every other toggle: press-preview, animated both ways,
-		-- scroll-veto, immediate commit on release.
-		bindToggle(click, getOn, paint, function(want)
+		local function pressPaint()
+			-- INSTANT VISUAL (his rule): the knob moves the frame your finger lands, never on release.
+			-- The press CONSUMES its own intent, so a fast second tap is a real second toggle.
+			local cur = getOn() and true or false
+			painted = not cur
+			lastRun = os.clock()
+			paint(painted)
+		end
+		local function releaseRun()
+			local want = painted
+			painted = nil
+			if want == nil then
+				return -- release with no press of ours (stray event / drag entered late)
+			end
 			pcall(onToggle, want)
 			pcall(UmbraSave)
+		end
+		-- press paints instantly; release runs the work. A drag clears the intent (InputChanged), so
+		-- scrolling NEVER toggles - same protection as the old onTap, one tap = one state flip.
+		click.InputBegan:Connect(pressPaint)
+		click.InputChanged:Connect(function()
+			painted = nil
 		end)
+		click.InputEnded:Connect(function()
+			releaseRun()
+		end)
+		click.MouseButton1Down:Connect(pressPaint)
+		click.MouseButton1Click:Connect(releaseRun)
 		return sub
 	end
 
@@ -11513,11 +11487,7 @@ end
 			pcall(UmbraClearResume)
 			pcall(UmbraClearResume, UMBRA_RESUME_CHARGE)
 			pcall(UmbraClearResume, UMBRA_RESUME_ZENKAI)
-			-- ONLY an explicit panel close (X) cancels the queued autoload. A purge/re-exec destroy
-			-- must NOT stamp the close-cancel, or a normal re-run makes the next hop "skipped (closed)".
-			if o and o.closed then
-				pcall(UmbraQueueClose)
-			end
+			pcall(UmbraQueueClose)
 			pcall(function()
 				Fight.stopCharge("destroyed")
 			end)
