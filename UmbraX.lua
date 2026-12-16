@@ -8684,7 +8684,7 @@ local buildOk, buildErr = pcall(function()
 		end
 		toggleSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
-	end, 60)
+	end, 0.5)
 	-- remember across reloads/hops: restored ON means the switch paints on AND the dodge is armed
 	if Dodge.wantOn then
 		toggleState.on = true
@@ -8763,7 +8763,7 @@ local buildOk, buildErr = pcall(function()
 		tw(avoidStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		avoidSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
-	end, 60)
+	end, 0.5)
 	-- remember across reloads/hops: paint the restored state immediately
 	if Dodge.avoidEnabled then
 		avoidKnob.Position = UDim2.new(1, -17, 0.5, 0)
@@ -11087,7 +11087,7 @@ end
 		tw(chargeStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		chargeSub.TextColor3 = on and T.text or T.sub
 		pcall(Fight.paint)
-	end, 60)
+	end, 0.5)
 
 		-- AUTO BLAST row: taps the game's own KiBlast button when an enemy is close
 	local blastRow = rowBase(5)
@@ -11173,7 +11173,7 @@ end
 		end
 		paintBlastSwitch(want)
 		pcall(UmbraSave)
-	end, 60)
+	end, 0.5)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -11268,7 +11268,7 @@ end
 			pcall(onToggle, want)
 			paint(want)
 			pcall(UmbraSave)
-		end, 60)
+		end, 0.5)
 		return sub
 	end
 
