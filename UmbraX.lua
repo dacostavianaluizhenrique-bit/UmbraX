@@ -879,86 +879,6 @@ local function onTap(btn, fn, maxHold, silent)
 	end)
 end
 
--- Dedicated TOGGLE tap (blast + switches). onTap's long-hold reject only fires when it saw the button's own
--- InputBegan, which Delta often does NOT forward -> long presses slipped through AND some rows never
--- registered (blast wouldn't turn off). This is self-contained: arm press on BOTH InputBegan and
--- MouseButton1Down, then on release run fn ONLY if a clean quick tap (not dragged, held <= HOLD). Touch-
--- down does nothing (no press-paint). Debounced so the many release events (InputEnded/Up/Click) fire once.
-local function switchTap(btn, fn, hold)
-	local limit = hold or 0.5
-	local downAt, downPos, lastRun = nil, nil, -9
-	local function isPtr(input)
-		local ut = input and input.UserInputType
-		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
-	end
-	local function arm(x, y)
-		downAt = os.clock()
-		downPos = (x and y) and { X = x, Y = y } or nil
-	end
-	local function try(input, x, y)
-		local now = os.clock()
-		if now - lastRun < 0.25 then
-			return -- one action per tap across the duplicate release paths
-		end
-		-- drag/scroll: global per-input flag (set by UIS.InputChanged even when the frame swallows the
-		-- button's own InputChanged). Also check travel from our own press if we recorded one.
-		local dragged = (input and DRAGGED_INPUT[input]) == true
-		if not dragged and downPos and x and y then
-			local dx, dy = x - downPos.X, y - downPos.Y
-			dragged = (dx * dx + dy * dy) > 121
-		end
-		local held = downAt and (now - downAt)
-		if held == nil then
-			local lt = UMBRA_LAST_TOUCH
-			if lt and (now - (lt.at or 0)) < 0.5 and (lt.moved or (lt.hold or 0) > limit) then
-				downAt, downPos = nil, nil
-				return
-			end
-		else
-			if dragged or held > limit then
-				downAt, downPos = nil, nil
-				return
-			end
-		end
-		lastRun = now
-		downAt, downPos = nil, nil
-		fn()
-	end
-	pcall(function()
-		btn.InputBegan:Connect(function(input)
-			if not isPtr(input) then return end
-			local p = input.Position
-			arm(p and p.X or 0, p and p.Y or 0)
-		end)
-		btn.InputChanged:Connect(function(input)
-			local ut = input and input.UserInputType
-			if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then return end
-			-- a finger that travels here cancels the pending press (belt-and-suspenders vs the frame)
-			local p = input.Position
-			if downPos and p then
-				local dx, dy = p.X - downPos.X, p.Y - downPos.Y
-				if (dx * dx + dy * dy) > 121 then
-					downAt, downPos = nil, nil
-				end
-			end
-		end)
-		btn.InputEnded:Connect(function(input)
-			if not isPtr(input) then return end
-			local p = input.Position
-			try(input, p and p.X, p and p.Y)
-		end)
-		btn.MouseButton1Down:Connect(function(x, y)
-			arm(x, y)
-		end)
-		btn.MouseButton1Up:Connect(function(x, y)
-			try(nil, x, y)
-		end)
-		btn.MouseButton1Click:Connect(function()
-			try(nil, nil, nil)
-		end)
-	end)
-end
-
 local function trunc(s, n)
 	s = tostring(s)
 	if #s > n then
@@ -966,6 +886,7 @@ local function trunc(s, n)
 	end
 	return s
 end
+
 local function fmtVec(v)
 	if not v then
 		return "(?)"
@@ -8568,29 +8489,25 @@ pcall(Diag.hookRemotes)
 Splash.step(54, "restoring your settings")
 task.wait(0.03)
 pcall(UmbraLoad)
--- RESUME: your persisted SETTINGS (UmbraLoad just ran) are the authoritative last choice. The transient
--- disk marker / queued teleport payload can only RE-ARM when settings ALSO say on. Previously a leftover
--- resume signal forced autoTrainOn=true over a settings=false, so toggling off around an auto-train hop
--- revived it on the new server (pending queue_on_teleport can't be un-queued) -> "off visually, on
--- internally" until a full restart. Now settings win; a stale marker against an explicit off is dropped.
+-- RESUME: the HOPTEST proved getgenv is wiped across a DBR hop but a flat DISK file survives it. So the
+-- transient marker file is the primary signal; the payload-set getgenv flag is only a same-VM backup.
+-- We do NOT delete the marker here - only after the worker is confirmed running (build-end), so a crash
+-- mid-load can't lose the resume.
 pcall(function()
-	local stale = nil
-	pcall(function()
-		local gg = (type(getgenv) == "function") and getgenv() or _G
-		if gg.__umbraAutoTrainWanted == true then
-			stale = "resume signal"
-		end
-	end)
-	if Fight.autoTrainOn then
+	if UmbraReadResume() then
+		Fight.autoTrainOn = true
 		Fight.autoTrainNext = 0
-		Fight.bootPersist = "true (resumed from settings)"
+		Fight.bootPersist = "true (resume file)"
+		print("[UmbraX] resume marker found -> autotrain=true (will clear once worker runs)")
+		return
+	end
+	local okG, g = pcall(function() return getgenv() end)
+	if okG and type(g) == "table" and g.__umbraAutoTrainWanted == true then
+		Fight.autoTrainOn = true
+		Fight.autoTrainNext = 0
+		Fight.bootPersist = "true (resume signal)"
 	else
-		if UmbraReadResume() or stale then
-			UmbraClearResume() -- settings say OFF; neutralize so a stale hop can never revive it
-			Fight.bootPersist = "false (settings beat stale resume)"
-		else
-			Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
-		end
+		Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
 	end
 end)
 -- AUTO CHARGE resume: same transient-marker-first logic as Auto Train (marker survives the hop, the
@@ -8655,7 +8572,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.7",
+		version = "v19.3",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -8743,7 +8660,7 @@ local buildOk, buildErr = pcall(function()
 	toggleClick.MouseLeave:Connect(function()
 		tw(toggleRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	switchTap(toggleClick, function()
+	onTap(toggleClick, function()
 		toggleState.on = not toggleState.on
 		local on = toggleState.on
 		if on then
@@ -8763,7 +8680,7 @@ local buildOk, buildErr = pcall(function()
 		end
 		toggleSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
-	end, 0.5)
+	end)
 	-- remember across reloads/hops: restored ON means the switch paints on AND the dodge is armed
 	if Dodge.wantOn then
 		toggleState.on = true
@@ -8831,7 +8748,7 @@ local buildOk, buildErr = pcall(function()
 		AutoButtonColor = false,
 		ZIndex = 5,
 	}, avoidRow)
-	switchTap(avoidClick, function()
+	onTap(avoidClick, function()
 		Dodge.avoidEnabled = not Dodge.avoidEnabled
 		local on = Dodge.avoidEnabled
 		tw(avoidKnob, 0.16, {
@@ -8842,7 +8759,7 @@ local buildOk, buildErr = pcall(function()
 		tw(avoidStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		avoidSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
-	end, 0.5)
+	end)
 	-- remember across reloads/hops: paint the restored state immediately
 	if Dodge.avoidEnabled then
 		avoidKnob.Position = UDim2.new(1, -17, 0.5, 0)
@@ -11153,7 +11070,7 @@ end
 	chargeClick.MouseLeave:Connect(function()
 		tw(chargeRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	switchTap(chargeClick, function()
+	onTap(chargeClick, function()
 		local on = not (Fight.rechargeOn and true or false)
 		-- state + worker + resume marker + queued payload + settings all flip in one place, so the
 		-- autoload logic can never disagree with what the switch shows
@@ -11166,7 +11083,7 @@ end
 		tw(chargeStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		chargeSub.TextColor3 = on and T.text or T.sub
 		pcall(Fight.paint)
-	end, 0.5)
+	end)
 
 		-- AUTO BLAST row: taps the game's own KiBlast button when an enemy is close
 	local blastRow = rowBase(5)
@@ -11236,23 +11153,43 @@ end
 	blastClick.MouseLeave:Connect(function()
 		tw(blastRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	-- v19.7: blast toggle uses the SAME shared onTap as every other toggle - flips + repaints only on a real
-	-- tap (release); no press-paint, no touch-down activation, scroll never engages.
-	switchTap(blastClick, function()
-		local want = not (Fight.blastOn and true or false)
+	-- v18.98 press-paint wiring (his UI rule): the knob flips the frame the finger LANDS; the feature
+	-- work runs on release; a drag cancels the intent, so scrolling never toggles this row.
+	local blastIntent = nil
+	blastClick.InputBegan:Connect(function()
+		blastIntent = not (Fight.blastOn and true or false)
+		paintBlastSwitch(blastIntent)
+	end)
+	blastClick.InputChanged:Connect(function()
+		blastIntent = nil
+	end)
+	local function blastRelease()
+		local want = blastIntent
+		blastIntent = nil
+		if want == nil then
+			return
+		end
 		Fight.blastOn = want
 		if want then
 			Fight.blastTickN = 0
 			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
 		else
+			-- stop on the same tap: release the held Q, kill the loop/bus
 			Fight.abStop()
 		end
 		if blastSub.Parent then
 			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
 		end
-		paintBlastSwitch(want)
 		pcall(UmbraSave)
-	end, 0.5)
+	end
+	blastClick.InputEnded:Connect(blastRelease)
+	blastClick.MouseButton1Down:Connect(function()
+		if blastIntent == nil then
+			blastIntent = not (Fight.blastOn and true or false)
+			paintBlastSwitch(blastIntent)
+		end
+	end)
+	blastClick.MouseButton1Click:Connect(blastRelease)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -11338,16 +11275,34 @@ end
 		click.MouseLeave:Connect(function()
 			tw(row, 0.2, { BackgroundColor3 = T.panel })
 		end)
-		-- Behaves like every other toggle: flips + repaints ONLY on a real tap (release). A touch-down does
-		-- nothing, a scroll/drag does nothing. Uses the SAME shared onTap as the main toggle - no press-paint,
-		-- no intent dance. Hold limit set to 60s so a slow press-and-release still counts (only a DRAG is
-		-- rejected) - a toggle must not ignore a 1s finger rest. (Owner 2026-12-16: normal switch behavior.)
-		switchTap(click, function()
-			local want = not (getOn() and true or false)
+		local function pressPaint()
+			-- INSTANT VISUAL (his rule): the knob moves the frame your finger lands, never on release.
+			-- The press CONSUMES its own intent, so a fast second tap is a real second toggle.
+			local cur = getOn() and true or false
+			painted = not cur
+			lastRun = os.clock()
+			paint(painted)
+		end
+		local function releaseRun()
+			local want = painted
+			painted = nil
+			if want == nil then
+				return -- release with no press of ours (stray event / drag entered late)
+			end
 			pcall(onToggle, want)
-			paint(want)
 			pcall(UmbraSave)
-		end, 0.5)
+		end
+		-- press paints instantly; release runs the work. A drag clears the intent (InputChanged), so
+		-- scrolling NEVER toggles - same protection as the old onTap, one tap = one state flip.
+		click.InputBegan:Connect(pressPaint)
+		click.InputChanged:Connect(function()
+			painted = nil
+		end)
+		click.InputEnded:Connect(function()
+			releaseRun()
+		end)
+		click.MouseButton1Down:Connect(pressPaint)
+		click.MouseButton1Click:Connect(releaseRun)
 		return sub
 	end
 
@@ -11493,7 +11448,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.7",
+		version = "v19.3",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
