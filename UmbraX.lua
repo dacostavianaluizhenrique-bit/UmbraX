@@ -8572,7 +8572,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.1",
+		version = "v19.2",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10672,28 +10672,31 @@ function Fight.abStop()
 		end)
 	end
 end
--- Ultra Instinct HELLZONE ESCAPE (port of UmbraXHellDodge). Event-driven, no learned timer: blink up
--- the instant ANY BlastZoneAttack part appears near us, RE-PIN the up spot every frame (a one-shot
--- anchored teleport gets dragged back down by Delta movement authority into the boom - that killed him),
--- and drop the moment the cage parts are GONE (detonated). MAX_HOLD is a stranding guard only.
+-- Ultra Instinct HELLZONE ESCAPE (port of UmbraXHellDodge). Event-driven, no learned timer.
+-- v19.2 LATENCY FIX: the old loop POLLED all of PartStorage every frame with a pcall per child, which on
+-- a busy/high-ping server blew the frame budget -> it only "saw" the cage after it had already landed
+-- (dodging after the hit). Now the trigger is PartStorage.DescendantAdded (fires the exact frame the cage
+-- spawns ON us, so reaction is instant and scan-independent), the loop only RE-PINS (a one-shot anchored
+-- teleport gets reconciled back down by the server), and the "cage gone" check is a cheap cached scan run
+-- every other frame - being a frame late to come DOWN is safe, being late to leave is what killed him.
 Fight.hzCfg = { name = "BlastZoneAttack", trigR = 400, blink = 1200, maxHold = 4, cooldown = 0.5 }
 function Fight.hzNear(at, r)
-	local ps = workspace:FindFirstChild("PartStorage")
+	local ps = Fight.hzPS or workspace:FindFirstChild("PartStorage")
+	Fight.hzPS = ps
 	if not ps or not at then
 		return 0
 	end
 	local n = 0
-	for _, part in ipairs(ps:GetChildren()) do
-		local okName = part:IsA("BasePart") and tostring(part.Name):find(Fight.hzCfg.name, 1, true)
-		if okName then
-			local ok, pos = pcall(function()
-				return part.Position
-			end)
-			if ok and pos and (pos - at).Magnitude <= r then
-				n = n + 1
+	-- one pcall for the whole sweep (not one per child) - cheap + still safe on a cleared folder
+	pcall(function()
+		for _, part in ipairs(ps:GetChildren()) do
+			if part:IsA("BasePart") and part.Name:find(Fight.hzCfg.name, 1, true) then
+				if (part.Position - at).Magnitude <= r then
+					n = n + 1
+				end
 			end
 		end
-	end
+	end)
 	return n
 end
 function Fight.hzStart()
@@ -10702,9 +10705,31 @@ function Fight.hzStart()
 	end
 	Fight.hzOn = true
 	Fight.hzLoop = true
+	Fight.hzSeen = false
+	Fight.hzPS = workspace:FindFirstChild("PartStorage")
+	-- instant, poll-free trigger: a cage part appearing on PartStorage = a Hellzone forming on us
+	if Fight.hzPS then
+		pcall(function()
+			Fight.hzCon = Fight.hzPS.DescendantAdded:Connect(function(d)
+				if not Fight.hzOn then
+					return
+				end
+				pcall(function()
+					if d:IsA("BasePart") and d.Name:find(Fight.hzCfg.name, 1, true) then
+						local r = LocalPlayer and LocalPlayer.Character
+							and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+						if r and (d.Position - r.Position).Magnitude <= Fight.hzCfg.trigR then
+							Fight.hzSeen = true
+						end
+					end
+				end)
+			end)
+		end)
+	end
 	task.spawn(function()
 		local escaping = false
 		local savedCF, upCF, phaseStart, lastDone = nil, nil, 0, 0
+		local frames = 0
 		local function root()
 			return LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
 		end
@@ -10713,7 +10738,9 @@ function Fight.hzStart()
 			local cfg = Fight.hzCfg
 			if hrp and hrp.Parent then
 				if not escaping then
-					if os.clock() - lastDone >= cfg.cooldown and Fight.hzNear(hrp.Position, cfg.trigR) >= 1 then
+					if os.clock() - lastDone >= cfg.cooldown
+						and (Fight.hzSeen or Fight.hzNear(hrp.Position, cfg.trigR) >= 1) then
+						Fight.hzSeen = false
 						savedCF = hrp.CFrame
 						upCF = savedCF + Vector3.new(0, cfg.blink, 0)
 						pcall(function()
@@ -10730,15 +10757,19 @@ function Fight.hzStart()
 						hrp.AssemblyLinearVelocity = Vector3.zero
 						hrp.CFrame = upCF
 					end)
-					local held = os.clock() - phaseStart
-					if Fight.hzNear(savedCF.Position, cfg.trigR) == 0 or held >= cfg.maxHold then
-						pcall(function()
-							hrp.CFrame = savedCF
-							hrp.AssemblyLinearVelocity = Vector3.zero
-							hrp.Anchored = false
-						end)
-						escaping = false
-						lastDone = os.clock()
+					frames = frames + 1
+					if frames % 2 == 0 then
+						local held = os.clock() - phaseStart
+						if Fight.hzNear(savedCF.Position, cfg.trigR) == 0 or held >= cfg.maxHold then
+							pcall(function()
+								hrp.CFrame = savedCF
+								hrp.AssemblyLinearVelocity = Vector3.zero
+								hrp.Anchored = false
+							end)
+							escaping = false
+							lastDone = os.clock()
+							frames = 0
+						end
 					end
 				end
 			end
@@ -10760,6 +10791,13 @@ function Fight.hzStart()
 end
 function Fight.hzStop()
 	Fight.hzOn = false
+	if Fight.hzCon then
+		pcall(function()
+			Fight.hzCon:Disconnect()
+		end)
+		Fight.hzCon = nil
+	end
+	Fight.hzSeen = false
 end
 function Fight.installBlastAim()
 	if Fight.blastAimOK then
@@ -11412,7 +11450,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.1",
+		version = "v19.2",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
