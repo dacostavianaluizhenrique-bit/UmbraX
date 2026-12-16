@@ -879,6 +879,57 @@ local function onTap(btn, fn, maxHold, silent)
 	end)
 end
 
+-- UNIFIED TOGGLE WIRING. Every on/off switch uses this so all react IDENTICALLY: the knob PRE-VIEWS the
+-- new state on press (via the caller's animated paint), the real commit + persistence run on RELEASE, a
+-- touch that DRAGGED is a scroll and NEVER commits (reverts the preview), and OFF is immediate/unconditional.
+-- Action buttons (min/close/ball) stay on onTap - they are not toggles.
+local function bindToggle(click, getOn, paint, commit)
+	local painted = nil
+	local function isPtr(input)
+		local ut = input and input.UserInputType
+		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
+	end
+	local function press()
+		if painted ~= nil then return end -- one preview per touch even if Down+Began both arrive
+		local want = not (getOn() and true or false)
+		painted = want
+		paint(want)
+	end
+	local function release(input)
+		-- SCROLL veto: a touch that physically moved is a scroll, not a click. Restore the real look.
+		if input and DRAGGED_INPUT[input] then
+			if painted ~= nil then
+				painted = nil
+				paint(getOn() and true or false)
+			end
+			return
+		end
+		local want = painted
+		painted = nil
+		if want == nil then
+			return
+		end
+		commit(want)
+	end
+	pcall(function()
+		click.InputBegan:Connect(function(input)
+			if isPtr(input) then press() end
+		end)
+		click.MouseButton1Down:Connect(function() press() end)
+		click.InputChanged:Connect(function(input)
+			local ut = input and input.UserInputType
+			if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then return end
+			-- finger traveled -> cancel the preview, snap back to the true state
+			if painted ~= nil then
+				painted = nil
+				paint(getOn() and true or false)
+			end
+		end)
+		click.InputEnded:Connect(release)
+		click.MouseButton1Click:Connect(function() release(nil) end)
+	end)
+end
+
 local function trunc(s, n)
 	s = tostring(s)
 	if #s > n then
@@ -8660,25 +8711,23 @@ local buildOk, buildErr = pcall(function()
 	toggleClick.MouseLeave:Connect(function()
 		tw(toggleRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	onTap(toggleClick, function()
-		toggleState.on = not toggleState.on
-		local on = toggleState.on
-		if on then
-			Dodge.arm()
-		else
-			Dodge.disarm()
-		end
+	bindToggle(toggleClick, function() return toggleState.on end, function(on)
 		tw(knob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
 		tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
 		tw(trackStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
+		tw(toggleSub, 0.16, { TextColor3 = on and T.text or T.sub })
 		toggleSub.Text = on and "On: dodges attacks" or "Off"
-		if not on then
+	end, function(on)
+		toggleState.on = on
+		if on then
+			Dodge.arm()
+		else
+			Dodge.disarm()
 			Dodge.lastCause = nil
 		end
-		toggleSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
 	end)
 	-- remember across reloads/hops: restored ON means the switch paints on AND the dodge is armed
@@ -8748,16 +8797,16 @@ local buildOk, buildErr = pcall(function()
 		AutoButtonColor = false,
 		ZIndex = 5,
 	}, avoidRow)
-	onTap(avoidClick, function()
-		Dodge.avoidEnabled = not Dodge.avoidEnabled
-		local on = Dodge.avoidEnabled
+	bindToggle(avoidClick, function() return Dodge.avoidEnabled end, function(on)
 		tw(avoidKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
 		tw(avoidTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
 		tw(avoidStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
-		avoidSub.TextColor3 = on and T.text or T.sub
+		tw(avoidSub, 0.16, { TextColor3 = on and T.text or T.sub })
+	end, function(on)
+		Dodge.avoidEnabled = on
 		pcall(UmbraSave)
 	end)
 	-- remember across reloads/hops: paint the restored state immediately
@@ -11070,18 +11119,18 @@ end
 	chargeClick.MouseLeave:Connect(function()
 		tw(chargeRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	onTap(chargeClick, function()
-		local on = not (Fight.rechargeOn and true or false)
-		-- state + worker + resume marker + queued payload + settings all flip in one place, so the
-		-- autoload logic can never disagree with what the switch shows
-		pcall(Fight.setAutoCharge, on)
+	bindToggle(chargeClick, function() return Fight.rechargeOn end, function(on)
 		tw(chargeKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
 		tw(chargeTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
 		tw(chargeStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
-		chargeSub.TextColor3 = on and T.text or T.sub
+		tw(chargeSub, 0.16, { TextColor3 = on and T.text or T.sub })
+	end, function(on)
+		-- state + worker + resume marker + queued payload + settings all flip in one place, so the
+		-- autoload logic can never disagree with what the switch shows
+		pcall(Fight.setAutoCharge, on)
 		pcall(Fight.paint)
 	end)
 
@@ -11131,12 +11180,13 @@ end
 	}, blastTrack)
 	new("UICorner", { CornerRadius = UDim.new(0, 7) }, blastKnob)
 	local function paintBlastSwitch(on)
-		blastKnob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-		blastKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
-		blastTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
-		blastStroke.Transparency = on and 0.9 or 0.4
-		blastStroke.Color = on and T.white or T.ghost
-		blastSub.TextColor3 = on and T.text or T.sub
+		tw(blastKnob, 0.16, {
+			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
+		})
+		tw(blastTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
+		tw(blastStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
+		tw(blastSub, 0.16, { TextColor3 = on and T.text or T.sub })
 	end
 	paintBlastSwitch(Fight.blastOn and true or false)
 	local blastClick = new("TextButton", {
@@ -11153,50 +11203,20 @@ end
 	blastClick.MouseLeave:Connect(function()
 		tw(blastRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	-- v18.98 press-paint wiring (his UI rule): the knob flips the frame the finger LANDS; the feature
-	-- work runs on release; a drag cancels the intent, so scrolling never toggles this row.
-	local blastIntent = nil
-	blastClick.InputBegan:Connect(function()
-		blastIntent = not (Fight.blastOn and true or false)
-		paintBlastSwitch(blastIntent)
-	end)
-	blastClick.InputChanged:Connect(function()
-		blastIntent = nil
-	end)
-	local function blastRelease(input)
-		-- SCROLL veto: the GuiScrollingFrame swallows this button's own InputChanged during a scroll, so the
-		-- intent isn't cancelled by it. Check the global per-touch flag instead: a touch that moved is a
-		-- scroll, never a click. A normal tap (didn't move) is unaffected -> button still works.
-		if input and DRAGGED_INPUT[input] then
-			blastIntent = nil
-			return
-		end
-		local want = blastIntent
-		blastIntent = nil
-		if want == nil then
-			return
-		end
+	-- Unified via bindToggle: press-preview, animated both ways, scroll-veto, immediate commit on release.
+	bindToggle(blastClick, function() return Fight.blastOn end, paintBlastSwitch, function(want)
 		Fight.blastOn = want
 		if want then
 			Fight.blastTickN = 0
 			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
 		else
-			-- stop on the same tap: release the held Q, kill the loop/bus
 			Fight.abStop()
 		end
 		if blastSub.Parent then
 			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
 		end
 		pcall(UmbraSave)
-	end
-	blastClick.InputEnded:Connect(blastRelease)
-	blastClick.MouseButton1Down:Connect(function()
-		if blastIntent == nil then
-			blastIntent = not (Fight.blastOn and true or false)
-			paintBlastSwitch(blastIntent)
-		end
 	end)
-	blastClick.MouseButton1Click:Connect(blastRelease)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -11260,12 +11280,13 @@ end
 		}, track)
 		new("UICorner", { CornerRadius = UDim.new(0, 7) }, knob)
 		local function paint(on)
-			knob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-			knob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
-			track.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
-			stroke.Transparency = on and 0.9 or 0.4
-			stroke.Color = on and T.white or T.ghost
-			sub.TextColor3 = on and T.text or T.sub
+			tw(knob, 0.16, {
+				Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+				BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
+			})
+			tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
+			tw(stroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
+			tw(sub, 0.16, { TextColor3 = on and T.text or T.sub })
 		end
 		paint(getOn() and true or false)
 		local click = new("TextButton", {
@@ -11282,40 +11303,12 @@ end
 		click.MouseLeave:Connect(function()
 			tw(row, 0.2, { BackgroundColor3 = T.panel })
 		end)
-		local function pressPaint()
-			-- INSTANT VISUAL (his rule): the knob moves the frame your finger lands, never on release.
-			-- The press CONSUMES its own intent, so a fast second tap is a real second toggle.
-			local cur = getOn() and true or false
-			painted = not cur
-			lastRun = os.clock()
-			paint(painted)
-		end
-		local function releaseRun(input)
-			-- SCROLL veto: the frame swallows the button's own InputChanged during a scroll, so check the
-			-- global per-touch flag. A moved touch = scroll, not a click -> cancel. Normal taps unaffected.
-			if input and DRAGGED_INPUT[input] then
-				painted = nil
-				return
-			end
-			local want = painted
-			painted = nil
-			if want == nil then
-				return -- release with no press of ours (stray event / drag entered late)
-			end
+		-- Unified via bindToggle - identical to every other toggle: press-preview, animated both ways,
+		-- scroll-veto, immediate commit on release.
+		bindToggle(click, getOn, paint, function(want)
 			pcall(onToggle, want)
 			pcall(UmbraSave)
-		end
-		-- press paints instantly; release runs the work. A drag clears the intent (InputChanged), so
-		-- scrolling NEVER toggles - same protection as the old onTap, one tap = one state flip.
-		click.InputBegan:Connect(pressPaint)
-		click.InputChanged:Connect(function()
-			painted = nil
 		end)
-		click.InputEnded:Connect(function(input)
-			releaseRun(input)
-		end)
-		click.MouseButton1Down:Connect(pressPaint)
-		click.MouseButton1Click:Connect(releaseRun)
 		return sub
 	end
 
