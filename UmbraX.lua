@@ -8572,7 +8572,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.2",
+		version = "v19.3",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10680,6 +10680,25 @@ end
 -- teleport gets reconciled back down by the server), and the "cage gone" check is a cheap cached scan run
 -- every other frame - being a frame late to come DOWN is safe, being late to leave is what killed him.
 Fight.hzCfg = { name = "BlastZoneAttack", trigR = 400, blink = 1200, maxHold = 4, cooldown = 0.5 }
+-- v19.3: use the PROVEN mover, not a raw anchor. A bare Anchored+CFrame teleport never reached the
+-- server, so it reconciled him straight back = "locked in place, one-tapped". slide() works because it
+-- announces the destination via PosRelay.send BEFORE physics replicates. hzPin does the same: move to an
+-- ABSOLUTE pos + zero velocity + double relay, so the server adopts the up-spot instead of dragging him
+-- down. No Anchoring (anchoring is what froze him).
+function Fight.hzPin(pos)
+	local hrp = getHRP()
+	if not hrp or not pos then
+		return
+	end
+	pcall(function()
+		hrp.CFrame = CFrame.new(pos)
+		hrp.Position = pos
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end)
+	PosRelay.send(pos)
+	PosRelay.send(pos)
+	Dodge.relayPos = pos
+end
 function Fight.hzNear(at, r)
 	local ps = Fight.hzPS or workspace:FindFirstChild("PartStorage")
 	Fight.hzPS = ps
@@ -10728,44 +10747,30 @@ function Fight.hzStart()
 	end
 	task.spawn(function()
 		local escaping = false
-		local savedCF, upCF, phaseStart, lastDone = nil, nil, 0, 0
+		local savedPos, upPos, phaseStart, lastDone = nil, nil, 0, 0
 		local frames = 0
-		local function root()
-			return LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-		end
 		while Fight.hzOn do
-			local hrp = root()
+			local hrp = getHRP()
 			local cfg = Fight.hzCfg
 			if hrp and hrp.Parent then
 				if not escaping then
 					if os.clock() - lastDone >= cfg.cooldown
 						and (Fight.hzSeen or Fight.hzNear(hrp.Position, cfg.trigR) >= 1) then
 						Fight.hzSeen = false
-						savedCF = hrp.CFrame
-						upCF = savedCF + Vector3.new(0, cfg.blink, 0)
-						pcall(function()
-							hrp.Anchored = true
-							hrp.AssemblyLinearVelocity = Vector3.zero
-							hrp.CFrame = upCF
-						end)
+						savedPos = hrp.Position
+						upPos = savedPos + Vector3.new(0, cfg.blink, 0)
+						Fight.hzPin(upPos)
 						phaseStart = os.clock()
 						escaping = true
 					end
 				else
-					pcall(function()
-						hrp.Anchored = true
-						hrp.AssemblyLinearVelocity = Vector3.zero
-						hrp.CFrame = upCF
-					end)
+					-- re-pin + relay every frame so the server keeps him above the cage until it blows
+					Fight.hzPin(upPos)
 					frames = frames + 1
 					if frames % 2 == 0 then
 						local held = os.clock() - phaseStart
-						if Fight.hzNear(savedCF.Position, cfg.trigR) == 0 or held >= cfg.maxHold then
-							pcall(function()
-								hrp.CFrame = savedCF
-								hrp.AssemblyLinearVelocity = Vector3.zero
-								hrp.Anchored = false
-							end)
+						if Fight.hzNear(savedPos, cfg.trigR) == 0 or held >= cfg.maxHold then
+							Fight.hzPin(savedPos)
 							escaping = false
 							lastDone = os.clock()
 							frames = 0
@@ -10775,15 +10780,8 @@ function Fight.hzStart()
 			end
 			task.wait(0)
 		end
-		if escaping and savedCF then
-			local hrp = root()
-			if hrp then
-				pcall(function()
-					hrp.CFrame = savedCF
-					hrp.AssemblyLinearVelocity = Vector3.zero
-					hrp.Anchored = false
-				end)
-			end
+		if escaping and savedPos then
+			Fight.hzPin(savedPos)
 		end
 		Fight.hzLoop = false
 	end)
@@ -11450,7 +11448,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.2",
+		version = "v19.3",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
