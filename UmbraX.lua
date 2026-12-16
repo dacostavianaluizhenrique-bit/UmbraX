@@ -8684,7 +8684,7 @@ local buildOk, buildErr = pcall(function()
 		end
 		toggleSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
-	end)
+	end, 60)
 	-- remember across reloads/hops: restored ON means the switch paints on AND the dodge is armed
 	if Dodge.wantOn then
 		toggleState.on = true
@@ -8763,7 +8763,7 @@ local buildOk, buildErr = pcall(function()
 		tw(avoidStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		avoidSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
-	end)
+	end, 60)
 	-- remember across reloads/hops: paint the restored state immediately
 	if Dodge.avoidEnabled then
 		avoidKnob.Position = UDim2.new(1, -17, 0.5, 0)
@@ -11087,7 +11087,7 @@ end
 		tw(chargeStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		chargeSub.TextColor3 = on and T.text or T.sub
 		pcall(Fight.paint)
-	end)
+	end, 60)
 
 		-- AUTO BLAST row: taps the game's own KiBlast button when an enemy is close
 	local blastRow = rowBase(5)
@@ -11173,7 +11173,7 @@ end
 		end
 		paintBlastSwitch(want)
 		pcall(UmbraSave)
-	end)
+	end, 60)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -11261,14 +11261,14 @@ end
 		end)
 		-- Behaves like every other toggle: flips + repaints ONLY on a real tap (release). A touch-down does
 		-- nothing, a scroll/drag does nothing. Uses the SAME shared onTap as the main toggle - no press-paint,
-		-- no intent dance. (Owner 2026-12-16: press-paint caused "goes on when I touch, not clickable after
-		-- scroll" bug reports; he wants normal switch behavior.)
+		-- no intent dance. Hold limit set to 60s so a slow press-and-release still counts (only a DRAG is
+		-- rejected) - a toggle must not ignore a 1s finger rest. (Owner 2026-12-16: normal switch behavior.)
 		onTap(click, function()
 			local want = not (getOn() and true or false)
 			pcall(onToggle, want)
 			paint(want)
 			pcall(UmbraSave)
-		end)
+		end, 60)
 		return sub
 	end
 
