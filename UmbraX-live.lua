@@ -22,7 +22,7 @@
 -- so it needs NO file on your phone and NO autoexec folder. Host UmbraX.lua in a repo, hit its Raw
 -- button, paste that URL below. Leave "" to disable.
 --   UMBRA_SCRIPT_URL = "https://raw.githubusercontent.com/YOURNAME/YOURREPO/main/UmbraX.lua"
-UMBRA_SCRIPT_URL = UMBRA_SCRIPT_URL or "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX.lua"
+UMBRA_SCRIPT_URL = UMBRA_SCRIPT_URL or "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX-live.lua"
 -- ============================================================================
 
 local Players = game:GetService("Players")
@@ -51,7 +51,7 @@ do
 	-- in this VM by a previous panel close, so hop-to-hop autoload works normally again
 	g.__umbraClosed = nil
 end
-local UMBRA_RAW = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX.lua"
+local UMBRA_RAW = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX-live.lua"
 -- transient resume markers, one self-destructing flat file per feature: armed ONLY when a hop is
 -- actually pending, deleted on the boot that confirms the feature's worker came back running
 UMBRA_RESUME_TRAIN = UMBRA_RESUME_TRAIN or "UmbraX_at.txt"
@@ -1700,11 +1700,15 @@ local function makeWindow(cfg)
 		if cfg.onClose then
 			pcall(cfg.onClose)
 		end
+		-- closing: the panel sinks a touch and collapses inward while everything fades out together.
+		-- Quad/In so it accelerates away (reads as "dismissed", not "deleted"), and destroy waits for
+		-- the full fade so nothing pops out early.
+		tw(win, 0.26, { Position = win.Position + UDim2.fromOffset(0, 10) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 		if HAS_GROUP_TRANSPARENCY then
-			tw(win, 0.22, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			tw(win, 0.26, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 		end
-		tw(scale, 0.22, { Scale = 0.92 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-		task.delay(0.24, function()
+		tw(scale, 0.26, { Scale = 0.86 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		task.delay(0.28, function()
 			gui:Destroy()
 		end)
 	end
