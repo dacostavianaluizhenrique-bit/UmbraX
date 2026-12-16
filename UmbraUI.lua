@@ -20,14 +20,24 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 
-local FONT = Enum.Font.GothamMedium
+local FONT = Enum.Font.Gotham
+local FONT_MED = Enum.Font.GothamMedium
 local FONT_B = Enum.Font.GothamBold
+-- EXACT UmbraX theme (T table from UltraInstinct.lua) - no deviation
 local C = {
-	bg = Color3.fromRGB(17, 17, 21), panel = Color3.fromRGB(24, 24, 29),
-	hi = Color3.fromRGB(34, 34, 41), white = Color3.fromRGB(238, 238, 244),
-	text = Color3.fromRGB(224, 224, 232), sub = Color3.fromRGB(120, 120, 132),
-	knobOff = Color3.fromRGB(110, 110, 120), knobOn = Color3.fromRGB(12, 12, 14),
-	stroke = Color3.fromRGB(46, 46, 56),
+	bg = Color3.fromRGB(10, 10, 12),
+	win = Color3.fromRGB(14, 14, 17),
+	panel = Color3.fromRGB(17, 17, 20),
+	handle = Color3.fromRGB(17, 17, 21),
+	panelHi = Color3.fromRGB(25, 25, 30),
+	stroke = Color3.fromRGB(40, 40, 46),
+	text = Color3.fromRGB(240, 240, 245),
+	sub = Color3.fromRGB(132, 132, 142),
+	ghost = Color3.fromRGB(72, 72, 80),
+	white = Color3.fromRGB(236, 236, 242),
+	black = Color3.fromRGB(10, 10, 12),
+	knobOff = Color3.fromRGB(110, 110, 120),
+	knobOn = Color3.fromRGB(12, 12, 14),
 }
 
 local function tw(inst, t, props)
@@ -51,6 +61,51 @@ end
 
 local UI = {}
 
+-- GLOBAL drag tracker (the real fix for scroll): Delta fires a synthetic press+release on EVERY row a
+-- swipe passes over, all at ~the same spot, so a per-button travel check sees "no movement" and commits
+-- them all. The global UIS tracker sees the ONE continuous drag and flags its Input as dragged, so an
+-- element whose touch was part of a drag never commits.
+local TOUCH_START = setmetatable({}, { __mode = "k" })
+local DRAGGED_INPUT = setmetatable({}, { __mode = "k" })
+local UMBRA_LAST_TOUCH = nil
+UserInputService.InputBegan:Connect(function(input)
+	local ut = input.UserInputType
+	if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then
+		TOUCH_START[input] = { X = input.Position.X, Y = input.Position.Y, t = os.clock() }
+		DRAGGED_INPUT[input] = nil
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	local ut = input.UserInputType
+	if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then return end
+	local st = TOUCH_START[input]
+	if st then
+		local dx, dy = input.Position.X - st.X, input.Position.Y - st.Y
+		if (dx * dx + dy * dy) > 121 then
+			DRAGGED_INPUT[input] = true
+		end
+	end
+end)
+UserInputService.InputEnded:Connect(function(input)
+	local ut = input.UserInputType
+	if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseButton1 then
+		TOUCH_START[input] = nil
+		return
+	end
+	local st = TOUCH_START[input]
+	if st then
+		UMBRA_LAST_TOUCH = { moved = DRAGGED_INPUT[input] == true, at = os.clock() }
+	end
+	TOUCH_START[input] = nil
+end)
+local function dragged(input)
+	if input and DRAGGED_INPUT[input] then
+		return true
+	end
+	local lt = UMBRA_LAST_TOUCH
+	return (lt ~= nil and lt.moved and (os.clock() - lt.at) < 0.35)
+end
+
 -- pick the best mount parent (executor layer that receives touch first)
 local function mountParent()
 	local ok, h = pcall(function() return gethui and gethui() end)
@@ -68,30 +123,36 @@ function UI:new(title)
 
 	local win = new("Frame", {
 		Size = UDim2.fromOffset(360, 300), Position = UDim2.fromScale(0.5, 0.5),
-		AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = C.bg, BorderSizePixel = 0, Active = true,
+		AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = C.win, BorderSizePixel = 0, Active = true,
+		ClipsDescendants = true, ZIndex = 1,
 	}, root)
 	corner(win, 12)
+	new("UIStroke", { Color = C.stroke, Thickness = 1, Transparency = 0.1 }, win)
 
-	-- title bar: drag surface spans the LEFT only; buttons reserved on the RIGHT (never overlapped)
+	-- title bar 32px, handle color 17,17,21, bottom hairline, drag surface stops short of the corner buttons
 	local handle = new("Frame", {
-		Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = C.panel, BorderSizePixel = 0, ZIndex = 3,
+		Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C.handle, BorderSizePixel = 0, Active = true, ZIndex = 3,
 	}, win)
 	corner(handle, 12)
+	new("Frame", {
+		Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), BackgroundColor3 = C.stroke,
+		BackgroundTransparency = 0.15, BorderSizePixel = 0, ZIndex = 3,
+	}, handle)
 	local drag = new("TextButton", {
-		Size = UDim2.new(1, -90, 1, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 4,
+		Size = UDim2.new(1, -84, 1, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 2,
 	}, handle)
 	new("TextLabel", {
-		Size = UDim2.new(1, -110, 1, 0), Position = UDim2.new(0, 14, 0, 0), BackgroundTransparency = 1,
+		Size = UDim2.new(1, -104, 1, 0), Position = UDim2.new(0, 14, 0, 0), BackgroundTransparency = 1,
 		Font = FONT_B, TextSize = 15, TextColor3 = C.text, TextXAlignment = Enum.TextXAlignment.Left,
-		Text = title or "Umbra", ZIndex = 5,
+		Text = title or "UMBRA X", ZIndex = 5,
 	}, handle)
 
 	-- body scroll
 	local body = new("ScrollingFrame", {
-		Size = UDim2.new(1, 0, 1, -40), Position = UDim2.new(0, 0, 0, 36), BackgroundTransparency = 1,
-		BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C.stroke,
-		ScrollBarImageTransparency = 0.4, CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		Size = UDim2.new(1, 0, 1, -40), ZIndex = 1,
+		Size = UDim2.new(1, 0, 1, -36), Position = UDim2.new(0, 0, 0, 32), BackgroundTransparency = 1,
+		BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C.ghost,
+		ScrollBarImageTransparency = 0.3, CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ZIndex = 1,
 	}, win)
 	new("UIListLayout", {
 		Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder,
@@ -131,6 +192,7 @@ function UI:new(title)
 		btn.InputEnded:Connect(function(i)
 			if not isPtr(i) then return end
 			down = false
+			if dragged(i) then return end
 			if i.Position and downX then
 				local dx, dy = i.Position.X - downX, i.Position.Y - downY
 				if (dx * dx + dy * dy) <= 144 and not fired then -- <=12px = a tap
@@ -140,11 +202,11 @@ function UI:new(title)
 			end
 		end)
 		btn.MouseButton1Click:Connect(function()
+			if dragged(nil) then return end -- a scroll's release-Click must not act
 			if not fired then
 				fired = true
 				cb()
 			end
-			-- reset the one-shot so the NEXT tap works
 			task.defer(function() fired = false end)
 		end)
 	end
@@ -250,6 +312,13 @@ function UI:new(title)
 		click.InputEnded:Connect(function(i)
 			local u = i and i.UserInputType
 			if u ~= Enum.UserInputType.MouseButton1 and u ~= Enum.UserInputType.Touch then return end
+			-- DRAG veto first: a swipe flags the touch globally, so a synthetic per-row tap during a
+			-- scroll is cancelled even though its own start/end positions look "still".
+			if dragged(i) then
+				paint(state)
+				downX, downY, downState = nil, nil, nil
+				return
+			end
 			if downX and downY and i.Position then
 				local dx, dy = i.Position.X - downX, i.Position.Y - downY
 				if (dx * dx + dy * dy) <= 144 then
@@ -266,6 +335,7 @@ function UI:new(title)
 		-- click fallback (some executors only send this)
 		click.MouseButton1Click:Connect(function()
 			if downState ~= nil then return end -- release path already handled
+			if dragged(nil) then return end     -- a scroll's release must not flip
 			state = not state
 			paint(state)
 			pcall(cb, state)
