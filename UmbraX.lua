@@ -8489,25 +8489,29 @@ pcall(Diag.hookRemotes)
 Splash.step(54, "restoring your settings")
 task.wait(0.03)
 pcall(UmbraLoad)
--- RESUME: the HOPTEST proved getgenv is wiped across a DBR hop but a flat DISK file survives it. So the
--- transient marker file is the primary signal; the payload-set getgenv flag is only a same-VM backup.
--- We do NOT delete the marker here - only after the worker is confirmed running (build-end), so a crash
--- mid-load can't lose the resume.
+-- RESUME: your persisted SETTINGS (UmbraLoad just ran) are the authoritative last choice. The transient
+-- disk marker / queued teleport payload can only RE-ARM when settings ALSO say on. Previously a leftover
+-- resume signal forced autoTrainOn=true over a settings=false, so toggling off around an auto-train hop
+-- revived it on the new server (pending queue_on_teleport can't be un-queued) -> "off visually, on
+-- internally" until a full restart. Now settings win; a stale marker against an explicit off is dropped.
 pcall(function()
-	if UmbraReadResume() then
-		Fight.autoTrainOn = true
+	local stale = nil
+	pcall(function()
+		local gg = (type(getgenv) == "function") and getgenv() or _G
+		if gg.__umbraAutoTrainWanted == true then
+			stale = "resume signal"
+		end
+	end)
+	if Fight.autoTrainOn then
 		Fight.autoTrainNext = 0
-		Fight.bootPersist = "true (resume file)"
-		print("[UmbraX] resume marker found -> autotrain=true (will clear once worker runs)")
-		return
-	end
-	local okG, g = pcall(function() return getgenv() end)
-	if okG and type(g) == "table" and g.__umbraAutoTrainWanted == true then
-		Fight.autoTrainOn = true
-		Fight.autoTrainNext = 0
-		Fight.bootPersist = "true (resume signal)"
+		Fight.bootPersist = "true (resumed from settings)"
 	else
-		Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
+		if UmbraReadResume() or stale then
+			UmbraClearResume() -- settings say OFF; neutralize so a stale hop can never revive it
+			Fight.bootPersist = "false (settings beat stale resume)"
+		else
+			Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
+		end
 	end
 end)
 -- AUTO CHARGE resume: same transient-marker-first logic as Auto Train (marker survives the hop, the
@@ -8572,7 +8576,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.4",
+		version = "v19.5",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11464,7 +11468,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.4",
+		version = "v19.5",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
