@@ -1701,10 +1701,10 @@ local function makeWindow(cfg)
 		end)
 	end
 
-	onTap(minBtn, function()
+	minBtn.MouseButton1Click:Connect(function()
 		setMin(not isMin)
-	end, nil, true)
-	onTap(closeBtn, close, nil, true)
+	end)
+	closeBtn.MouseButton1Click:Connect(close)
 	attachDrag(win, surface)
 
 	-- entrance: it drops in from slightly below, scales up with a soft overshoot, then the rows fade in
