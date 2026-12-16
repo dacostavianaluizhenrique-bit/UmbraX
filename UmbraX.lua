@@ -7665,6 +7665,7 @@ function Dodge.disarm()
 	slideStop()
 	Dodge.senseStop()
 	Dodge.ghostOff()
+	pcall(Fight.hzStop)
 end
 
 function Dodge.segDodge(d)
@@ -8022,6 +8023,7 @@ function Dodge.arm()
 	end)
 	Dodge.takeSim()
 	Dodge.ghostOn()
+	pcall(Fight.hzStart)
 	if LocalPlayer then
 		pcall(function()
 			Dodge.conns[#Dodge.conns + 1] = LocalPlayer.CharacterAdded:Connect(function()
@@ -8570,7 +8572,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.0",
+		version = "v19.1",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10670,6 +10672,95 @@ function Fight.abStop()
 		end)
 	end
 end
+-- Ultra Instinct HELLZONE ESCAPE (port of UmbraXHellDodge). Event-driven, no learned timer: blink up
+-- the instant ANY BlastZoneAttack part appears near us, RE-PIN the up spot every frame (a one-shot
+-- anchored teleport gets dragged back down by Delta movement authority into the boom - that killed him),
+-- and drop the moment the cage parts are GONE (detonated). MAX_HOLD is a stranding guard only.
+Fight.hzCfg = { name = "BlastZoneAttack", trigR = 400, blink = 1200, maxHold = 4, cooldown = 0.5 }
+function Fight.hzNear(at, r)
+	local ps = workspace:FindFirstChild("PartStorage")
+	if not ps or not at then
+		return 0
+	end
+	local n = 0
+	for _, part in ipairs(ps:GetChildren()) do
+		local okName = part:IsA("BasePart") and tostring(part.Name):find(Fight.hzCfg.name, 1, true)
+		if okName then
+			local ok, pos = pcall(function()
+				return part.Position
+			end)
+			if ok and pos and (pos - at).Magnitude <= r then
+				n = n + 1
+			end
+		end
+	end
+	return n
+end
+function Fight.hzStart()
+	if Fight.hzLoop then
+		return true
+	end
+	Fight.hzOn = true
+	Fight.hzLoop = true
+	task.spawn(function()
+		local escaping = false
+		local savedCF, upCF, phaseStart, lastDone = nil, nil, 0, 0
+		local function root()
+			return LocalPlayer and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		end
+		while Fight.hzOn do
+			local hrp = root()
+			local cfg = Fight.hzCfg
+			if hrp and hrp.Parent then
+				if not escaping then
+					if os.clock() - lastDone >= cfg.cooldown and Fight.hzNear(hrp.Position, cfg.trigR) >= 1 then
+						savedCF = hrp.CFrame
+						upCF = savedCF + Vector3.new(0, cfg.blink, 0)
+						pcall(function()
+							hrp.Anchored = true
+							hrp.AssemblyLinearVelocity = Vector3.zero
+							hrp.CFrame = upCF
+						end)
+						phaseStart = os.clock()
+						escaping = true
+					end
+				else
+					pcall(function()
+						hrp.Anchored = true
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						hrp.CFrame = upCF
+					end)
+					local held = os.clock() - phaseStart
+					if Fight.hzNear(savedCF.Position, cfg.trigR) == 0 or held >= cfg.maxHold then
+						pcall(function()
+							hrp.CFrame = savedCF
+							hrp.AssemblyLinearVelocity = Vector3.zero
+							hrp.Anchored = false
+						end)
+						escaping = false
+						lastDone = os.clock()
+					end
+				end
+			end
+			task.wait(0)
+		end
+		if escaping and savedCF then
+			local hrp = root()
+			if hrp then
+				pcall(function()
+					hrp.CFrame = savedCF
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.Anchored = false
+				end)
+			end
+		end
+		Fight.hzLoop = false
+	end)
+	return true
+end
+function Fight.hzStop()
+	Fight.hzOn = false
+end
 function Fight.installBlastAim()
 	if Fight.blastAimOK then
 		return true
@@ -11321,7 +11412,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.0",
+		version = "v19.1",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -11334,6 +11425,7 @@ end
 				Fight.abCon = nil
 			end
 			Fight.abOn = false
+			pcall(Fight.hzStop)
 			pcall(Fight.stopSmash)
 			pcall(Fight.stopTrainKi)
 			pcall(Fight.stopCombat)
