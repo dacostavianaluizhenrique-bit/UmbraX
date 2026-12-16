@@ -733,8 +733,14 @@ local DRAGGED_INPUT = setmetatable({}, { __mode = "k" })
 -- summary of the last physical touch that ENDED: onTap consults it as a veto (a touch that was a
 -- scroll/drag or a long hold can never count as a tap), never as the thing that arms a tap
 UMBRA_LAST_TOUCH = nil
+-- While auto-blast runs, the game injects synthetic mobile touches from our dispatcher taps. UMBRA_BLASTING
+-- makes the global tracker IGNORE those so real taps on toggles/close are never mis-read as drags/scrolls.
+UMBRA_BLASTING = false
 pcall(function()
 	UIS.InputBegan:Connect(function(input)
+		if UMBRA_BLASTING then
+			return
+		end
 		local ut = input.UserInputType
 		if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then
 			TOUCH_START[input] = { X = input.Position.X, Y = input.Position.Y, t = os.clock() }
@@ -742,6 +748,9 @@ pcall(function()
 		end
 	end)
 	UIS.InputChanged:Connect(function(input)
+		if UMBRA_BLASTING then
+			return
+		end
 		local ut = input.UserInputType
 		if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then
 			return
@@ -761,7 +770,7 @@ pcall(function()
 			return
 		end
 		local st = TOUCH_START[input]
-		if st then
+		if st and not UMBRA_BLASTING then
 			local now = os.clock()
 			UMBRA_LAST_TOUCH = {
 				moved = DRAGGED_INPUT[input] == true,
@@ -795,7 +804,7 @@ local function onTap(btn, fn, maxHold, silent, noVeto)
 		-- tracker - when the physical touch that just ended was a drag (> 11 px) or a long hold, this
 		-- release is a scroll/drag ending over a button, never a tap. Purely a veto: if the tracker
 		-- has no data the old click path still works exactly as before.
-		if not noVeto and not downAt then
+		if not noVeto and not UMBRA_BLASTING and not downAt then
 			local lt = UMBRA_LAST_TOUCH
 			if lt and (now - (lt.at or 0)) < 0.35 and (lt.moved or (lt.hold or 0) > holdLimit) then
 				return
@@ -1762,13 +1771,15 @@ local function makeWindow(cfg)
 	end, 0.5)
 	attachDrag(win, ballBtn)
 
-	local closing = false
+	local stopCalled = false
 	local function close()
-		if closing then
+		-- recoverable guard: rely on the GUI actually being gone (Parent == nil), not a boolean that
+		-- latches forever if a Destroy/tween is interrupted. cfg.onClose still runs only once.
+		if not gui or gui.Parent == nil then
 			return
 		end
-		closing = true
-		if cfg.onClose then
+		if not stopCalled and cfg.onClose then
+			stopCalled = true
 			pcall(cfg.onClose)
 		end
 		-- closing: the panel sinks a touch and collapses inward while everything fades out together.
@@ -1780,7 +1791,18 @@ local function makeWindow(cfg)
 		end
 		tw(scale, 0.26, { Scale = 0.86 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 		task.delay(0.28, function()
-			gui:Destroy()
+			pcall(function()
+				gui:Destroy()
+			end)
+		end)
+		-- safety net: if the fade/destroy was interrupted and the GUI is somehow still parented 1s later,
+		-- force it down so close can never permanently lock.
+		task.delay(1.0, function()
+			if gui and gui.Parent then
+				pcall(function()
+					gui:Destroy()
+				end)
+			end
 		end)
 	end
 
@@ -8655,7 +8677,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.5",
+		version = "v19.6",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10700,6 +10722,7 @@ function Fight.abStart()
 		return false
 	end
 	Fight.abOn = true
+	UMBRA_BLASTING = true
 	Fight.abHot = Fight.abHot or {}
 	Fight.abShots = {}
 	Fight.abFn, Fight.abSelf, Fight.abKey = f, s, key
@@ -10745,6 +10768,13 @@ end
 function Fight.abStop()
 	Fight.abOn = false
 	Fight.blastOn = false
+	-- clear the blasting guard only after the in-flight synthetic taps (Begin->End is 0.06s) have drained,
+	-- so a stray End landing right after OFF can't pollute the tracker.
+	task.delay(0.4, function()
+		if not Fight.abOn then
+			UMBRA_BLASTING = false
+		end
+	end)
 	local fn, sl, kk = Fight.abFn, Fight.abSelf, Fight.abKey
 	if fn and kk then
 		pcall(function()
@@ -11506,7 +11536,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.5",
+		version = "v19.6",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -11519,6 +11549,7 @@ end
 				Fight.abCon = nil
 			end
 			Fight.abOn = false
+			UMBRA_BLASTING = false
 			pcall(Fight.hzStop)
 			pcall(Fight.stopSmash)
 			pcall(Fight.stopTrainKi)
