@@ -11160,10 +11160,18 @@ end
 		blastIntent = not (Fight.blastOn and true or false)
 		paintBlastSwitch(blastIntent)
 	end)
-	blastClick.InputChanged:Connect(function()
-		blastIntent = nil
+	blastClick.InputChanged:Connect(function(input)
+		-- cancel ONLY on a genuine drag (global flag). Micro-moves during a normal tap must NOT cancel,
+		-- or the knob jumps then snaps back = the twitch he reported.
+		if input and DRAGGED_INPUT[input] then
+			blastIntent = nil
+		end
 	end)
-	local function blastRelease()
+	local function blastRelease(input)
+		if input and DRAGGED_INPUT[input] then
+			blastIntent = nil
+			return
+		end
 		local want = blastIntent
 		blastIntent = nil
 		if want == nil then
@@ -11283,7 +11291,11 @@ end
 			lastRun = os.clock()
 			paint(painted)
 		end
-		local function releaseRun()
+		local function releaseRun(input)
+			if input and DRAGGED_INPUT[input] then
+				painted = nil
+				return
+			end
 			local want = painted
 			painted = nil
 			if want == nil then
@@ -11292,14 +11304,16 @@ end
 			pcall(onToggle, want)
 			pcall(UmbraSave)
 		end
-		-- press paints instantly; release runs the work. A drag clears the intent (InputChanged), so
-		-- scrolling NEVER toggles - same protection as the old onTap, one tap = one state flip.
+		-- press paints instantly; release runs the work. A DRAG clears the intent (only on the global
+		-- moved flag, not a micro-move, so a normal tap never twitches). Scrolling NEVER toggles.
 		click.InputBegan:Connect(pressPaint)
-		click.InputChanged:Connect(function()
-			painted = nil
+		click.InputChanged:Connect(function(input)
+			if input and DRAGGED_INPUT[input] then
+				painted = nil
+			end
 		end)
-		click.InputEnded:Connect(function()
-			releaseRun()
+		click.InputEnded:Connect(function(input)
+			releaseRun(input)
 		end)
 		click.MouseButton1Down:Connect(pressPaint)
 		click.MouseButton1Click:Connect(releaseRun)
