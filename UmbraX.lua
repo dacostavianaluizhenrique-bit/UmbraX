@@ -773,10 +773,13 @@ pcall(function()
 	end)
 end)
 
-local function onTap(btn, fn, maxHold, silent)
+local function onTap(btn, fn, maxHold, silent, noVeto)
 	-- a row reacts to a TAP, never to the start of a scroll: the action waits for the release, and a
 	-- finger that moved more than 11 px, stayed down longer than maxHold, or dragged the window is a
 	-- drag, not a click. One shared debounce lets whichever pair this device reports fire once.
+	-- noVeto: skip ONLY the cross-device global-touch veto, so a button stays live even while the
+	-- auto-blast loop is hammering the global touch tracker. The per-button press/travel guards below
+	-- still run, so a real scroll on the button is still rejected.
 	local downAt, downPos, lastAt = nil, nil, -1e9
 	local holdLimit = maxHold or 0.7
 	local function fire(x, y)
@@ -792,7 +795,7 @@ local function onTap(btn, fn, maxHold, silent)
 		-- tracker - when the physical touch that just ended was a drag (> 11 px) or a long hold, this
 		-- release is a scroll/drag ending over a button, never a tap. Purely a veto: if the tracker
 		-- has no data the old click path still works exactly as before.
-		if not downAt then
+		if not noVeto and not downAt then
 			local lt = UMBRA_LAST_TOUCH
 			if lt and (now - (lt.at or 0)) < 0.35 and (lt.moved or (lt.hold or 0) > holdLimit) then
 				return
@@ -1688,7 +1691,12 @@ local function makeWindow(cfg)
 	end, 0.5)
 	attachDrag(win, ballBtn)
 
+	local closing = false
 	local function close()
+		if closing then
+			return
+		end
+		closing = true
 		if cfg.onClose then
 			pcall(cfg.onClose)
 		end
@@ -1704,7 +1712,13 @@ local function makeWindow(cfg)
 	onTap(minBtn, function()
 		setMin(not isMin)
 	end, nil, true)
-	onTap(closeBtn, close, nil, true)
+	onTap(closeBtn, close, nil, true, true)
+	-- close is the title bar, never a scroll target, so a raw click fallback is safe here and keeps the
+	-- button alive no matter what the auto-blast loop does to the shared global touch tracker.
+	pcall(function()
+		closeBtn.MouseButton1Click:Connect(close)
+		closeBtn.MouseButton1Up:Connect(close)
+	end)
 	attachDrag(win, surface)
 
 	-- entrance: it drops in from slightly below, scales up with a soft overshoot, then the rows fade in
@@ -10661,6 +10675,7 @@ function Fight.abStart()
 end
 function Fight.abStop()
 	Fight.abOn = false
+	Fight.blastOn = false
 	local fn, sl, kk = Fight.abFn, Fight.abSelf, Fight.abKey
 	if fn and kk then
 		pcall(function()
@@ -10670,6 +10685,17 @@ function Fight.abStop()
 				UserInputState = Enum.UserInputState.End,
 			})
 		end)
+	end
+	-- also release the old-engine key if it is still mid-press, so nothing keeps firing after OFF
+	if Fight.blastWantEnd and Fight.blastFn and Fight.blastKey then
+		pcall(function()
+			Fight.blastFn(Fight.blastSelf, nil, false, {
+				KeyCode = Fight.blastKey,
+				IsMobile = true,
+				UserInputState = Enum.UserInputState.End,
+			})
+		end)
+		Fight.blastWantEnd = nil
 	end
 end
 -- Ultra Instinct HELLZONE ESCAPE (port of UmbraXHellDodge). Event-driven, no learned timer.
@@ -11164,13 +11190,14 @@ end
 			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
 		else
 			Fight.abStop()
+			Fight.blastOn = false
 		end
 		if blastSub.Parent then
 			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
 		end
 		paintBlastSwitch(want)
 		pcall(UmbraSave)
-	end)
+	end, nil, nil, true)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
