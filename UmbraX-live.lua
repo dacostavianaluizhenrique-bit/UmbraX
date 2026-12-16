@@ -1717,15 +1717,30 @@ local function makeWindow(cfg)
 			stopCalled = true
 			pcall(cfg.onClose)
 		end
-		-- closing: the panel sinks a touch and collapses inward while everything fades out together.
-		-- Quad/In so it accelerates away (reads as "dismissed", not "deleted"), and destroy waits for
-		-- the full fade so nothing pops out early.
-		tw(win, 0.26, { Position = win.Position + UDim2.fromOffset(0, 10) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-		if HAS_GROUP_TRANSPARENCY then
-			tw(win, 0.26, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-		end
-		tw(scale, 0.26, { Scale = 0.86 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-		task.delay(0.28, function()
+		-- clean fade-out: GroupTransparency is unreliable on executors, so fade EVERY element directly
+		-- (bg + text + image + stroke) over a smooth Sine/Out with a tiny settle. destroy waits for the full
+		-- fade; a 1s net force-kills it if a tween was interrupted so close can never lock.
+		pcall(function()
+			for _, d in ipairs(win:GetDescendants()) do
+				if d:IsA("GuiObject") then
+					tw(d, 0.22, { BackgroundTransparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+				end
+				if d:IsA("TextLabel") or d:IsA("TextButton") then
+					tw(d, 0.22, { TextTransparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+				end
+				if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+					tw(d, 0.22, { ImageTransparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+				end
+				if d:IsA("UIStroke") then
+					tw(d, 0.22, { Transparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+				end
+			end
+			if HAS_GROUP_TRANSPARENCY then
+				tw(win, 0.22, { GroupTransparency = 1 }, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+			end
+			tw(scale, 0.22, { Scale = 0.95 }, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+		end)
+		task.delay(0.24, function()
 			pcall(function()
 				gui:Destroy()
 			end)
@@ -1744,7 +1759,26 @@ local function makeWindow(cfg)
 	onTap(minBtn, function()
 		setMin(not isMin)
 	end, nil, true)
-	onTap(closeBtn, close, nil, true, true)
+	-- close fires on TOUCH (press), not release, so a single tap always works (no double-tap, no
+	-- release/hold rejection). Debounced so Touch+MouseButton1Down can't run the fade twice.
+	local closeLast = -1e9
+	local function fireClose()
+		local now = os.clock()
+		if now - closeLast < 0.25 then
+			return
+		end
+		closeLast = now
+		close()
+	end
+	pcall(function()
+		closeBtn.InputBegan:Connect(function(input)
+			local ut = input.UserInputType
+			if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then
+				fireClose()
+			end
+		end)
+		closeBtn.MouseButton1Down:Connect(fireClose)
+	end)
 	attachDrag(win, surface)
 
 	-- entrance: hold the whole reveal until the splash is gone. The panel already sits in its hidden
@@ -8631,7 +8665,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.0",
+		version = "v20.1",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11517,7 +11551,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.0",
+		version = "v20.1",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
