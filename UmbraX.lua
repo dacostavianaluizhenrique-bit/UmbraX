@@ -8631,7 +8631,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.9",
+		version = "v20.0",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11242,10 +11242,24 @@ end
 	end)
 	-- SAME handler as the Ultra instinct toggle: plain onTap (internal press/release/drag-veto), flip +
 	-- animate + save on commit. Replaced the old press-paint/intent wiring that twitched.
-	onTap(blastClick, function()
-		print("[AB] toggle tap fired, blastOn(before)=" .. tostring(Fight.blastOn) .. " abOn=" .. tostring(Fight.abOn))
+	-- Auto Blast flips the instant of TOUCH (InputBegan / MouseButton1Down), not on release: the switch
+	-- paints first, then the real start/stop runs. This is the press-first rule he demands - the knob must
+	-- move the millisecond his finger lands. Debounced so Touch+MouseButton1Down can't double-toggle.
+	local abLastToggle = -1e9
+	local function blastToggle()
+		local now = os.clock()
+		if now - abLastToggle < 0.25 then
+			return
+		end
+		abLastToggle = now
 		local want = not (Fight.blastOn and true or false)
 		Fight.blastOn = want
+		-- visual FIRST, before any feature work, so the knob answers the touch immediately
+		paintBlastSwitch(want)
+		if blastSub.Parent then
+			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
+		end
+		print("[AB] toggle fired on touch, want=" .. tostring(want) .. " abOn=" .. tostring(Fight.abOn))
 		if want then
 			Fight.blastTickN = 0
 			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
@@ -11253,11 +11267,16 @@ end
 			Fight.abStop()
 			Fight.blastOn = false
 		end
-		if blastSub.Parent then
-			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
-		end
-		paintBlastSwitch(want)
 		pcall(UmbraSave)
+	end
+	pcall(function()
+		blastClick.InputBegan:Connect(function(input)
+			local ut = input.UserInputType
+			if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then
+				blastToggle()
+			end
+		end)
+		blastClick.MouseButton1Down:Connect(blastToggle)
 	end)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
@@ -11498,7 +11517,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.9",
+		version = "v20.0",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
