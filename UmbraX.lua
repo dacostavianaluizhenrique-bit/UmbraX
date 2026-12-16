@@ -1472,11 +1472,11 @@ local function makeWindow(cfg)
 		ZIndex = 3,
 	}, handle)
 
-	-- full-handle drag surface, but STOPPING short of the title buttons (X / - / diamond live at the right).
-	-- A surface spanning the whole handle swallows the corner buttons' input on Delta, so close/min died.
+	-- full-handle drag surface; title and buttons are created after it and
+	-- sit above it, so they keep receiving their own clicks
 	local surface = new("TextButton", {
 		Name = "DragSurface",
-		Size = UDim2.new(1, -84, 1, 0),
+		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = "",
@@ -1701,23 +1701,10 @@ local function makeWindow(cfg)
 		end)
 	end
 
-	-- fire on BOTH press and click (gui:Destroy is idempotent, so a double is harmless). On Delta the
-	-- click-only path was unreliable; a real tap on the button now closes it no matter which signal fires.
-	local function doMin()
+	onTap(minBtn, function()
 		setMin(not isMin)
-	end
-	minBtn.MouseButton1Click:Connect(doMin)
-	minBtn.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			doMin()
-		end
-	end)
-	closeBtn.MouseButton1Click:Connect(close)
-	closeBtn.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			close()
-		end
-	end)
+	end, nil, true)
+	onTap(closeBtn, close, nil, true)
 	attachDrag(win, surface)
 
 	-- entrance: it drops in from slightly below, scales up with a soft overshoot, then the rows fade in
@@ -11173,18 +11160,10 @@ end
 		blastIntent = not (Fight.blastOn and true or false)
 		paintBlastSwitch(blastIntent)
 	end)
-	blastClick.InputChanged:Connect(function(input)
-		-- cancel ONLY on a genuine drag (global flag). Micro-moves during a normal tap must NOT cancel,
-		-- or the knob jumps then snaps back = the twitch he reported.
-		if input and DRAGGED_INPUT[input] then
-			blastIntent = nil
-		end
+	blastClick.InputChanged:Connect(function()
+		blastIntent = nil
 	end)
-	local function blastRelease(input)
-		if input and DRAGGED_INPUT[input] then
-			blastIntent = nil
-			return
-		end
+	local function blastRelease()
 		local want = blastIntent
 		blastIntent = nil
 		if want == nil then
@@ -11304,11 +11283,7 @@ end
 			lastRun = os.clock()
 			paint(painted)
 		end
-		local function releaseRun(input)
-			if input and DRAGGED_INPUT[input] then
-				painted = nil
-				return
-			end
+		local function releaseRun()
 			local want = painted
 			painted = nil
 			if want == nil then
@@ -11317,16 +11292,14 @@ end
 			pcall(onToggle, want)
 			pcall(UmbraSave)
 		end
-		-- press paints instantly; release runs the work. A DRAG clears the intent (only on the global
-		-- moved flag, not a micro-move, so a normal tap never twitches). Scrolling NEVER toggles.
+		-- press paints instantly; release runs the work. A drag clears the intent (InputChanged), so
+		-- scrolling NEVER toggles - same protection as the old onTap, one tap = one state flip.
 		click.InputBegan:Connect(pressPaint)
-		click.InputChanged:Connect(function(input)
-			if input and DRAGGED_INPUT[input] then
-				painted = nil
-			end
+		click.InputChanged:Connect(function()
+			painted = nil
 		end)
-		click.InputEnded:Connect(function(input)
-			releaseRun(input)
+		click.InputEnded:Connect(function()
+			releaseRun()
 		end)
 		click.MouseButton1Down:Connect(pressPaint)
 		click.MouseButton1Click:Connect(releaseRun)
