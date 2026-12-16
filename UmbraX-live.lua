@@ -8631,7 +8631,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.8",
+		version = "v19.9",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10685,8 +10685,10 @@ function Fight.abStart()
 		return true
 	end
 	Fight.abLoop = true
+	Fight.abGen = (Fight.abGen or 0) + 1
+	local myGen = Fight.abGen
 	task.spawn(function()
-		while Fight.abOn do
+		while Fight.abOn and Fight.abGen == myGen do
 			local ok, err = pcall(function()
 				local e = Fight.abTarget()
 				if e then
@@ -10713,15 +10715,20 @@ function Fight.abStart()
 				Fight.abErrAt = os.clock()
 				print("[UmbraX] AB loop err: " .. tostring(err))
 			end
+			print("[AB] loop tick, abOn=" .. tostring(Fight.abOn) .. " gen=" .. tostring(Fight.abGen) .. "/" .. tostring(myGen))
 			task.wait(0.15)
 		end
 		Fight.abLoop = false
+		print("[AB] loop exited (abOn=" .. tostring(Fight.abOn) .. " gen=" .. tostring(Fight.abGen) .. " mine=" .. tostring(myGen) .. ")")
 	end)
 	return true
 end
 function Fight.abStop()
 	Fight.abOn = false
 	Fight.blastOn = false
+	-- bump the generation so ANY running loop thread breaks on its next check even if abOn races
+	Fight.abGen = (Fight.abGen or 0) + 1
+	print("[AB] abStop called, abOn=" .. tostring(Fight.abOn) .. " blastOn=" .. tostring(Fight.blastOn) .. " gen=" .. tostring(Fight.abGen))
 	-- clear the blasting guard only after the in-flight synthetic taps (Begin->End is 0.06s) have drained,
 	-- so a stray End landing right after OFF can't pollute the tracker.
 	task.delay(0.4, function()
@@ -11236,6 +11243,7 @@ end
 	-- SAME handler as the Ultra instinct toggle: plain onTap (internal press/release/drag-veto), flip +
 	-- animate + save on commit. Replaced the old press-paint/intent wiring that twitched.
 	onTap(blastClick, function()
+		print("[AB] toggle tap fired, blastOn(before)=" .. tostring(Fight.blastOn) .. " abOn=" .. tostring(Fight.abOn))
 		local want = not (Fight.blastOn and true or false)
 		Fight.blastOn = want
 		if want then
@@ -11490,7 +11498,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.8",
+		version = "v19.9",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
