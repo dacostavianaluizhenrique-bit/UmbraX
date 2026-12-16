@@ -1693,10 +1693,10 @@ local function makeWindow(cfg)
 			pcall(cfg.onClose)
 		end
 		if HAS_GROUP_TRANSPARENCY then
-			tw(win, 0.22, { GroupTransparency = 1 }, Enum.EasingStyle.Quad)
+			tw(win, 0.22, { GroupTransparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 		end
-		tw(scale, 0.22, { Scale = 1.03 }, Enum.EasingStyle.Quad)
-		task.delay(0.17, function()
+		tw(scale, 0.22, { Scale = 0.92 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		task.delay(0.24, function()
 			gui:Destroy()
 		end)
 	end
@@ -11131,12 +11131,13 @@ end
 	}, blastTrack)
 	new("UICorner", { CornerRadius = UDim.new(0, 7) }, blastKnob)
 	local function paintBlastSwitch(on)
-		blastKnob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-		blastKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
-		blastTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
-		blastStroke.Transparency = on and 0.9 or 0.4
-		blastStroke.Color = on and T.white or T.ghost
-		blastSub.TextColor3 = on and T.text or T.sub
+		tw(blastKnob, 0.16, {
+			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
+		})
+		tw(blastTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
+		tw(blastStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
+		tw(blastSub, 0.16, { TextColor3 = on and T.text or T.sub })
 	end
 	paintBlastSwitch(Fight.blastOn and true or false)
 	local blastClick = new("TextButton", {
@@ -11231,12 +11232,14 @@ end
 		}, track)
 		new("UICorner", { CornerRadius = UDim.new(0, 7) }, knob)
 		local function paint(on)
-			knob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-			knob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
-			track.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
-			stroke.Transparency = on and 0.9 or 0.4
-			stroke.Color = on and T.white or T.ghost
-			sub.TextColor3 = on and T.text or T.sub
+			-- same animation as the Ultra instinct toggle (tw, not a snap)
+			tw(knob, 0.16, {
+				Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
+				BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
+			})
+			tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
+			tw(stroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
+			tw(sub, 0.16, { TextColor3 = on and T.text or T.sub })
 		end
 		paint(getOn() and true or false)
 		local click = new("TextButton", {
