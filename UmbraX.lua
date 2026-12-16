@@ -884,24 +884,38 @@ end
 -- touch that DRAGGED is a scroll and NEVER commits (reverts the preview), and OFF is immediate/unconditional.
 -- Action buttons (min/close/ball) stay on onTap - they are not toggles.
 local function bindToggle(click, getOn, paint, commit)
-	local painted = nil
+	local painted, downX, downY = nil, nil, nil
 	local function isPtr(input)
 		local ut = input and input.UserInputType
 		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
 	end
-	local function press()
+	local function press(x, y)
 		if painted ~= nil then return end -- one preview per touch even if Down+Began both arrive
-		local want = not (getOn() and true or false)
-		painted = want
-		paint(want)
+		painted = not (getOn() and true or false)
+		downX, downY = x, y
+		paint(painted)
+	end
+	local function revert()
+		painted = nil
+		paint(getOn() and true or false)
+	end
+	-- true if THIS touch physically traveled past the tap tolerance (a scroll/drag)
+	local function traveled(input)
+		if input and DRAGGED_INPUT[input] then
+			return true
+		end
+		if downX and input and input.Position then
+			local dx, dy = input.Position.X - downX, input.Position.Y - downY
+			if (dx * dx + dy * dy) > 121 then
+				return true
+			end
+		end
+		return false
 	end
 	local function release(input)
-		-- SCROLL veto: a touch that physically moved is a scroll, not a click. Restore the real look.
-		if input and DRAGGED_INPUT[input] then
-			if painted ~= nil then
-				painted = nil
-				paint(getOn() and true or false)
-			end
+		-- cancel ONLY on a real scroll (traveled), never on a micro-move of a normal tap -> no twitch.
+		if painted ~= nil and traveled(input) then
+			revert()
 			return
 		end
 		local want = painted
@@ -913,16 +927,20 @@ local function bindToggle(click, getOn, paint, commit)
 	end
 	pcall(function()
 		click.InputBegan:Connect(function(input)
-			if isPtr(input) then press() end
+			if isPtr(input) then
+				local p = input.Position
+				press(p and p.X, p and p.Y)
+			end
 		end)
-		click.MouseButton1Down:Connect(function() press() end)
+		click.MouseButton1Down:Connect(function(x, y)
+			if painted == nil then press(x, y) end
+		end)
 		click.InputChanged:Connect(function(input)
 			local ut = input and input.UserInputType
 			if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then return end
-			-- finger traveled -> cancel the preview, snap back to the true state
-			if painted ~= nil then
-				painted = nil
-				paint(getOn() and true or false)
+			-- only a DRAG cancels the preview; a still/normal tap is left alone (kills the flicker)
+			if painted ~= nil and traveled(input) then
+				revert()
 			end
 		end)
 		click.InputEnded:Connect(release)
