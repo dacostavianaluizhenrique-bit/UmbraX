@@ -8576,7 +8576,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.5",
+		version = "v19.6",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11168,12 +11168,11 @@ end
 		blastIntent = nil
 	end)
 		local function blastRelease(input)
-			-- scroll/drag veto (the frame swallows this button's own InputChanged, so use the global
-			-- tracker): a touch that moved is a scroll ending over the row, never a toggle.
-			local nowB = os.clock()
-			if (input and DRAGGED_INPUT[input])
-				or (UMBRA_LAST_TOUCH and (nowB - (UMBRA_LAST_TOUCH.at or 0)) < 0.35 and UMBRA_LAST_TOUCH.moved) then
+			-- veto ONLY if THIS touch moved (a scroll/drag). Per-input, so a fresh tap after scrolling is
+			-- clickable immediately - no lockout window. Revert the press-paint so it doesn't sit flipped.
+			if input and DRAGGED_INPUT[input] then
 				blastIntent = nil
+				paintBlastSwitch(Fight.blastOn and true or false)
 				return
 			end
 			local want = blastIntent
@@ -11296,12 +11295,11 @@ end
 			paint(painted)
 		end
 		local function releaseRun(input)
-			-- scroll/drag veto: the frame swallows this button's own InputChanged, so consult the global
-			-- tracker. A moved touch = scroll/drag ending over the row -> cancel the painted intent.
-			local nowR = os.clock()
-			if (input and DRAGGED_INPUT[input])
-				or (UMBRA_LAST_TOUCH and (nowR - (UMBRA_LAST_TOUCH.at or 0)) < 0.35 and UMBRA_LAST_TOUCH.moved) then
+			-- veto ONLY if THIS touch moved (scroll/drag) -> per-input, so taps after a scroll are instant,
+			-- no lockout. Revert the press-paint to the real state so a swipe never leaves it flipped.
+			if input and DRAGGED_INPUT[input] then
 				painted = nil
+				paint(getOn() and true or false)
 				return
 			end
 			local want = painted
@@ -11468,7 +11466,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.5",
+		version = "v19.6",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
