@@ -1284,7 +1284,7 @@ function Relaunch.report()
 			.. "local c,b=getgenv().__umbraClosedAt,getgenv().__umbraBootAtGen "
 			.. "if not (c and b and c>=b) then "
 			.. "local p=game:GetService('Players') repeat task.wait() until p.LocalPlayer "
-			.. "local c2,s=pcall(function() return game:HttpGet(%q) end) "
+			.. "local c2,s=pcall(function() return game:HttpGet(%q, false) end) "
 			.. "if c2 and type(s)=='string' and #s>500 then local f=(loadstring or load)(s) if f then pcall(f) end end end",
 			url)
 		local ok = pcall(qFn, payload)
