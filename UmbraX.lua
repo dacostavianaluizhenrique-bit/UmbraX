@@ -8570,7 +8570,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v18.99",
+		version = "v19.0",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10377,6 +10377,299 @@ function Fight.blastAimSource()
 	end
 	return nil
 end
+-- ===== BRAND-NEW AUTO BLAST (ported verbatim from the proven standalone UmbraXAB) ============
+-- Self-contained on Fight.ab* (NO new chunk locals - file is near Luau's 200-local limit).
+-- Bus detector names the attacker (key=NAMEcSeq), exact DestructoDisk targeting, fake lockOnTarget
+-- + ORIGINAL KiBlastState.launch, dispatcher Q taps. The Auto Blast toggle is repointed here.
+function Fight.abFindDisk()
+	local hrp = getHRP()
+	if not hrp then
+		return nil
+	end
+	for _, obj in ipairs(workspace:GetChildren()) do
+		if obj.Name == "DestructoDisk" and obj:IsA("BasePart") then
+			return obj
+		end
+		if obj:IsA("Model") or obj:IsA("Folder") then
+			for _, c in ipairs(obj:GetChildren()) do
+				if c.Name == "DestructoDisk" and c:IsA("BasePart") then
+					return c
+				end
+			end
+		end
+	end
+	return nil
+end
+-- inbound projectile to intercept: any PartStorage BasePart closing on us (DestructoDisk priority,
+-- then enemy blast replicas). Our own outgoing blasts move AWAY (toward-gate excludes them); distant
+-- debris (shards) is excluded by range. This is "shoot the projectiles themselves."
+function Fight.abInboundShot()
+	local hrp = getHRP()
+	if not hrp then
+		return nil
+	end
+	local ps = workspace:FindFirstChild("PartStorage")
+	if not ps then
+		return nil
+	end
+	local now = os.clock()
+	Fight.abShotPrev = Fight.abShotPrev or {}
+	local hp = hrp.Position
+	local best, bestScore
+	local function consider(part)
+		local okp, isPart = pcall(function()
+			return part:IsA("BasePart")
+		end)
+		if not (okp and isPart) then
+			return
+		end
+		local ok, pos = pcall(function()
+			return part.Position
+		end)
+		if not (ok and pos) then
+			return
+		end
+		local d = (pos - hp).Magnitude
+		if d > 220 then
+			return
+		end
+		local prev = Fight.abShotPrev[part]
+		local toward = false
+		if prev and now - prev.t > 0.02 and now - prev.t < 0.5 then
+			local vel = (pos - prev.p) / (now - prev.t)
+			if vel.Magnitude > 80 and vel:Dot(hp - pos) > 0 then
+				toward = true
+			end
+		end
+		Fight.abShotPrev[part] = {p = pos, t = now}
+		local isDisk = part.Name == "DestructoDisk"
+		if toward or isDisk then
+			local score = (isDisk and -10000 or 0) + d
+			if not bestScore or score < bestScore then
+				best, bestScore = part, score
+			end
+		end
+	end
+	pcall(function()
+		for _, c in ipairs(ps:GetChildren()) do
+			consider(c)
+			if c:IsA("Model") or c:IsA("Folder") then
+				for _, cc in ipairs(c:GetChildren()) do
+					consider(cc)
+				end
+			end
+		end
+	end)
+	for p in pairs(Fight.abShotPrev) do
+		if not p.Parent then
+			Fight.abShotPrev[p] = nil
+		end
+	end
+	return best
+end
+function Fight.abTarget()
+	-- PRIORITY: intercept projectiles first (DestructoDisk, then inbound ki blasts). If nothing to
+	-- intercept, still engage the attacker so the blaster never goes idle on a real threat.
+	-- 1) DestructoDisk first (exact name, lives in PartStorage).
+	local d = Fight.abFindDisk()
+	if d then
+		return d
+	end
+	-- 2) inbound ki blast tracked from the bus create -> aim its live (predicted) position.
+	local hrp = getHRP()
+	if not hrp then
+		return nil
+	end
+	local now = os.clock()
+	Fight.abShots = Fight.abShots or {}
+	local best, bestDist
+	for i = #Fight.abShots, 1, -1 do
+		local sh = Fight.abShots[i]
+		local age = now - sh.t
+		if age > 1.5 then
+			table.remove(Fight.abShots, i)
+		else
+			local px = sh.pos + sh.vel * age
+			local pd = (px - hrp.Position).Magnitude
+			if pd <= 260 and (not bestDist or pd < bestDist) then
+				bestDist, best = pd, px
+			end
+		end
+	end
+	if best then
+		return { Position = best }
+	end
+	-- 3) no projectile to intercept -> engage the actual attacker (never go idle on a real threat).
+	--    threatNow = the dodge's proven detection; abHot = bus-named caster.
+	local th = Fight.threatNow and Fight.threatNow() or nil
+	if th and th.pos then
+		return { Position = th.pos }
+	end
+	Fight.abHot = Fight.abHot or {}
+	for nm, at in pairs(Fight.abHot) do
+		if now - at < 15 then
+			local plr = Players:FindFirstChild(nm)
+			local r = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			if r and (r.Position - hrp.Position).Magnitude <= 420 then
+				return r
+			end
+		else
+			Fight.abHot[nm] = nil
+		end
+	end
+	return nil
+end
+function Fight.abInstall()
+	if Fight.abInstalled then
+		return true
+	end
+	local okK, KB = pcall(function()
+		return require(game:GetService("ReplicatedStorage").Client.Input.PlayerInputHandler.CharacterSkills.KiBlastState)
+	end)
+	local real = (okK and type(KB) == "table") and rawget(KB, "launch") or nil
+	if type(real) ~= "function" then
+		return false
+	end
+	KB.launch = function(self, c, ...)
+		local e = Fight.abTarget()
+		if e and c then
+			local prev = c.lockOnTarget
+			c.lockOnTarget = {
+				FindFirstChild = function()
+					return nil
+				end,
+				Position = e.Position,
+			}
+			local okL = pcall(real, self, c, ...)
+			c.lockOnTarget = prev
+			if okL then
+				return
+			end
+		end
+		pcall(real, self, c, ...)
+	end
+	pcall(function()
+		local bus = require(game:GetService("ReplicatedStorage").Modules.Library.EventBus)
+		for _, m in ipairs({"On", "Connect", "Listen", "on", "connect", "Subscribe", "Once"}) do
+			if type(bus[m]) == "function" then
+				Fight.abHot = Fight.abHot or {}
+				Fight.abCon = bus[m](bus, "PlayEffect", function(effectName, action, data)
+					if not Fight.abOn then
+						return
+					end
+					local hrp = getHRP()
+					local cands = {}
+					if type(data) == "table" then
+						table.insert(cands, data)
+						for _, v in pairs(data) do
+							if type(v) == "table" and (v.key or v.velocity or v.position) then
+								table.insert(cands, v)
+							end
+						end
+					end
+					if type(action) == "table" then
+						table.insert(cands, action)
+					end
+					for _, d in ipairs(cands) do
+						local key = d.key or d.Key
+						local nm = type(key) == "string" and key:match("^(.-)c%d+$") or nil
+						if nm and nm ~= LocalPlayer.Name and nm ~= LocalPlayer.DisplayName and hrp then
+							local vel, pos = d.velocity or d.Velocity, d.position or d.Position
+							local o, vl
+							if typeof(pos) == "CFrame" then
+								o = pos.Position
+							elseif typeof(pos) == "Vector3" then
+								o = pos
+							end
+							if typeof(vel) == "Vector3" then
+								vl = vel
+							elseif typeof(vel) == "CFrame" then
+								vl = vel.LookVector
+							end
+							if o and vl then
+								local toMe = hrp.Position - o
+								if toMe.Magnitude <= 420 and vl.Magnitude > 10 and vl.Unit:Dot(toMe.Unit) >= 0.35 then
+									Fight.abHot[nm] = os.clock()
+									-- track this inbound ki blast to intercept it
+									Fight.abShots = Fight.abShots or {}
+									table.insert(Fight.abShots, {pos = o, vel = vl, t = os.clock()})
+									while #Fight.abShots > 16 do
+										table.remove(Fight.abShots, 1)
+									end
+								end
+							end
+						end
+					end
+				end)
+				break
+			end
+		end
+	end)
+	Fight.abInstalled = true
+	return true
+end
+function Fight.abStart()
+	local f, s = Fight.dispatcher()
+	local key = Fight.controlKey("KiBlast")
+	if not f or key == nil then
+		return false
+	end
+	Fight.abOn = true
+	Fight.abHot = Fight.abHot or {}
+	Fight.abShots = {}
+	Fight.abFn, Fight.abSelf, Fight.abKey = f, s, key
+	Fight.abInstall()
+	if Fight.abLoop then
+		return true
+	end
+	Fight.abLoop = true
+	task.spawn(function()
+		while Fight.abOn do
+			local ok, err = pcall(function()
+				local e = Fight.abTarget()
+				if e then
+					local fn, sl, kk = Fight.abFn, Fight.abSelf, Fight.abKey
+					pcall(function()
+						fn(sl, nil, false, {
+							KeyCode = kk,
+							IsMobile = true,
+							UserInputState = Enum.UserInputState.Begin,
+						})
+					end)
+					task.delay(0.06, function()
+						pcall(function()
+							fn(sl, nil, false, {
+								KeyCode = kk,
+								IsMobile = true,
+								UserInputState = Enum.UserInputState.End,
+							})
+						end)
+					end)
+				end
+			end)
+			if not ok and os.clock() - (Fight.abErrAt or 0) > 3 then
+				Fight.abErrAt = os.clock()
+				print("[UmbraX] AB loop err: " .. tostring(err))
+			end
+			task.wait(0.15)
+		end
+		Fight.abLoop = false
+	end)
+	return true
+end
+function Fight.abStop()
+	Fight.abOn = false
+	local fn, sl, kk = Fight.abFn, Fight.abSelf, Fight.abKey
+	if fn and kk then
+		pcall(function()
+			fn(sl, nil, false, {
+				KeyCode = kk,
+				IsMobile = true,
+				UserInputState = Enum.UserInputState.End,
+			})
+		end)
+	end
+end
 function Fight.installBlastAim()
 	if Fight.blastAimOK then
 		return true
@@ -10752,12 +11045,10 @@ end
 		Fight.blastOn = want
 		if want then
 			Fight.blastTickN = 0
-			Fight.blastStart()
-			Fight.startBlastLoop()
-			Fight.blastNote = Fight.dispatcher() and "armed" or "no dispatcher here"
+			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
 		else
-			-- stop on the same tap: release any held Q and the lock-on X, clear the lock
-			Fight.stopBlast()
+			-- stop on the same tap: release the held Q, kill the loop/bus
+			Fight.abStop()
 		end
 		if blastSub.Parent then
 			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
@@ -11030,11 +11321,19 @@ end
 	}, list)
 
 	api = {
-		version = "v18.99",
+		version = "v19.0",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
 			pcall(Fight.stopBlast)
+			pcall(Fight.abStop)
+			if Fight.abCon then
+				pcall(function()
+					Fight.abCon:Disconnect()
+				end)
+				Fight.abCon = nil
+			end
+			Fight.abOn = false
 			pcall(Fight.stopSmash)
 			pcall(Fight.stopTrainKi)
 			pcall(Fight.stopCombat)
@@ -11143,8 +11442,7 @@ end
 	-- same contract for the beat-driven toggles: their flags are already restored by UmbraLoad and
 	-- the heartbeat beat acts on them; blast just needs its keys re-armed, party spam its loop
 	if Fight.blastOn then
-		pcall(Fight.blastStart)
-		pcall(Fight.startBlastLoop)
+		pcall(Fight.abStart)
 	end
 	if Fight.partySpamOn then
 		pcall(Fight.setAutoPartySpam, true)
