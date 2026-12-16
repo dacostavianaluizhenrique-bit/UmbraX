@@ -11153,43 +11153,23 @@ end
 	blastClick.MouseLeave:Connect(function()
 		tw(blastRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	-- v18.98 press-paint wiring (his UI rule): the knob flips the frame the finger LANDS; the feature
-	-- work runs on release; a drag cancels the intent, so scrolling never toggles this row.
-	local blastIntent = nil
-	blastClick.InputBegan:Connect(function()
-		blastIntent = not (Fight.blastOn and true or false)
-		paintBlastSwitch(blastIntent)
-	end)
-	blastClick.InputChanged:Connect(function()
-		blastIntent = nil
-	end)
-	local function blastRelease()
-		local want = blastIntent
-		blastIntent = nil
-		if want == nil then
-			return
-		end
+	-- SAME handler as the Ultra instinct toggle: plain onTap (internal press/release/drag-veto), flip +
+	-- animate + save on commit. Replaced the old press-paint/intent wiring that twitched.
+	onTap(blastClick, function()
+		local want = not (Fight.blastOn and true or false)
 		Fight.blastOn = want
 		if want then
 			Fight.blastTickN = 0
 			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
 		else
-			-- stop on the same tap: release the held Q, kill the loop/bus
 			Fight.abStop()
 		end
 		if blastSub.Parent then
 			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
 		end
+		paintBlastSwitch(want)
 		pcall(UmbraSave)
-	end
-	blastClick.InputEnded:Connect(blastRelease)
-	blastClick.MouseButton1Down:Connect(function()
-		if blastIntent == nil then
-			blastIntent = not (Fight.blastOn and true or false)
-			paintBlastSwitch(blastIntent)
-		end
 	end)
-	blastClick.MouseButton1Click:Connect(blastRelease)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -11205,8 +11185,6 @@ end
 
 	-- generic switch-row builder for the new training toggles
 	local function addSwitchRow(order, title, subText, getOn, onToggle, iconName)
-		local painted = nil -- press-time paint intent; nil = nothing painted yet for this touch
-		local lastRun = 0 -- dedupe: one release action per press, whatever events Delta sends
 		local row = rowBase(order)
 		new("TextLabel", {
 			Size = UDim2.new(1, -60, 0, 13),
@@ -11275,34 +11253,15 @@ end
 		click.MouseLeave:Connect(function()
 			tw(row, 0.2, { BackgroundColor3 = T.panel })
 		end)
-		local function pressPaint()
-			-- INSTANT VISUAL (his rule): the knob moves the frame your finger lands, never on release.
-			-- The press CONSUMES its own intent, so a fast second tap is a real second toggle.
-			local cur = getOn() and true or false
-			painted = not cur
-			lastRun = os.clock()
-			paint(painted)
-		end
-		local function releaseRun()
-			local want = painted
-			painted = nil
-			if want == nil then
-				return -- release with no press of ours (stray event / drag entered late)
-			end
+		-- SAME handler style as the Ultra instinct toggle: plain onTap (which internally does the
+		-- press/release/drag-veto), flip + animated paint + save on the commit. No press-preview, no
+		-- painted/intent/InputChanged juggling - that juggling is what twitched.
+		onTap(click, function()
+			local want = not (getOn() and true or false)
 			pcall(onToggle, want)
+			paint(want)
 			pcall(UmbraSave)
-		end
-		-- press paints instantly; release runs the work. A drag clears the intent (InputChanged), so
-		-- scrolling NEVER toggles - same protection as the old onTap, one tap = one state flip.
-		click.InputBegan:Connect(pressPaint)
-		click.InputChanged:Connect(function()
-			painted = nil
 		end)
-		click.InputEnded:Connect(function()
-			releaseRun()
-		end)
-		click.MouseButton1Down:Connect(pressPaint)
-		click.MouseButton1Click:Connect(releaseRun)
 		return sub
 	end
 
