@@ -879,6 +879,86 @@ local function onTap(btn, fn, maxHold, silent)
 	end)
 end
 
+-- Dedicated TOGGLE tap (blast + switches). onTap's long-hold reject only fires when it saw the button's own
+-- InputBegan, which Delta often does NOT forward -> long presses slipped through AND some rows never
+-- registered (blast wouldn't turn off). This is self-contained: arm press on BOTH InputBegan and
+-- MouseButton1Down, then on release run fn ONLY if a clean quick tap (not dragged, held <= HOLD). Touch-
+-- down does nothing (no press-paint). Debounced so the many release events (InputEnded/Up/Click) fire once.
+local function switchTap(btn, fn, hold)
+	local limit = hold or 0.5
+	local downAt, downPos, lastRun = nil, nil, -9
+	local function isPtr(input)
+		local ut = input and input.UserInputType
+		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
+	end
+	local function arm(x, y)
+		downAt = os.clock()
+		downPos = (x and y) and { X = x, Y = y } or nil
+	end
+	local function try(input, x, y)
+		local now = os.clock()
+		if now - lastRun < 0.25 then
+			return -- one action per tap across the duplicate release paths
+		end
+		-- drag/scroll: global per-input flag (set by UIS.InputChanged even when the frame swallows the
+		-- button's own InputChanged). Also check travel from our own press if we recorded one.
+		local dragged = (input and DRAGGED_INPUT[input]) == true
+		if not dragged and downPos and x and y then
+			local dx, dy = x - downPos.X, y - downPos.Y
+			dragged = (dx * dx + dy * dy) > 121
+		end
+		local held = downAt and (now - downAt)
+		if held == nil then
+			local lt = UMBRA_LAST_TOUCH
+			if lt and (now - (lt.at or 0)) < 0.5 and (lt.moved or (lt.hold or 0) > limit) then
+				downAt, downPos = nil, nil
+				return
+			end
+		else
+			if dragged or held > limit then
+				downAt, downPos = nil, nil
+				return
+			end
+		end
+		lastRun = now
+		downAt, downPos = nil, nil
+		fn()
+	end
+	pcall(function()
+		btn.InputBegan:Connect(function(input)
+			if not isPtr(input) then return end
+			local p = input.Position
+			arm(p and p.X or 0, p and p.Y or 0)
+		end)
+		btn.InputChanged:Connect(function(input)
+			local ut = input and input.UserInputType
+			if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then return end
+			-- a finger that travels here cancels the pending press (belt-and-suspenders vs the frame)
+			local p = input.Position
+			if downPos and p then
+				local dx, dy = p.X - downPos.X, p.Y - downPos.Y
+				if (dx * dx + dy * dy) > 121 then
+					downAt, downPos = nil, nil
+				end
+			end
+		end)
+		btn.InputEnded:Connect(function(input)
+			if not isPtr(input) then return end
+			local p = input.Position
+			try(input, p and p.X, p and p.Y)
+		end)
+		btn.MouseButton1Down:Connect(function(x, y)
+			arm(x, y)
+		end)
+		btn.MouseButton1Up:Connect(function(x, y)
+			try(nil, x, y)
+		end)
+		btn.MouseButton1Click:Connect(function()
+			try(nil, nil, nil)
+		end)
+	end)
+end
+
 local function trunc(s, n)
 	s = tostring(s)
 	if #s > n then
@@ -886,7 +966,6 @@ local function trunc(s, n)
 	end
 	return s
 end
-
 local function fmtVec(v)
 	if not v then
 		return "(?)"
@@ -8664,7 +8743,7 @@ local buildOk, buildErr = pcall(function()
 	toggleClick.MouseLeave:Connect(function()
 		tw(toggleRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	onTap(toggleClick, function()
+	switchTap(toggleClick, function()
 		toggleState.on = not toggleState.on
 		local on = toggleState.on
 		if on then
@@ -8752,7 +8831,7 @@ local buildOk, buildErr = pcall(function()
 		AutoButtonColor = false,
 		ZIndex = 5,
 	}, avoidRow)
-	onTap(avoidClick, function()
+	switchTap(avoidClick, function()
 		Dodge.avoidEnabled = not Dodge.avoidEnabled
 		local on = Dodge.avoidEnabled
 		tw(avoidKnob, 0.16, {
@@ -11074,7 +11153,7 @@ end
 	chargeClick.MouseLeave:Connect(function()
 		tw(chargeRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	onTap(chargeClick, function()
+	switchTap(chargeClick, function()
 		local on = not (Fight.rechargeOn and true or false)
 		-- state + worker + resume marker + queued payload + settings all flip in one place, so the
 		-- autoload logic can never disagree with what the switch shows
@@ -11159,7 +11238,7 @@ end
 	end)
 	-- v19.7: blast toggle uses the SAME shared onTap as every other toggle - flips + repaints only on a real
 	-- tap (release); no press-paint, no touch-down activation, scroll never engages.
-	onTap(blastClick, function()
+	switchTap(blastClick, function()
 		local want = not (Fight.blastOn and true or false)
 		Fight.blastOn = want
 		if want then
@@ -11263,7 +11342,7 @@ end
 		-- nothing, a scroll/drag does nothing. Uses the SAME shared onTap as the main toggle - no press-paint,
 		-- no intent dance. Hold limit set to 60s so a slow press-and-release still counts (only a DRAG is
 		-- rejected) - a toggle must not ignore a 1s finger rest. (Owner 2026-12-16: normal switch behavior.)
-		onTap(click, function()
+		switchTap(click, function()
 			local want = not (getOn() and true or false)
 			pcall(onToggle, want)
 			paint(want)
