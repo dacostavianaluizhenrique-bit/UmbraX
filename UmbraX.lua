@@ -8572,7 +8572,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.3",
+		version = "v19.4",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11163,12 +11163,20 @@ end
 	blastClick.InputChanged:Connect(function()
 		blastIntent = nil
 	end)
-	local function blastRelease()
-		local want = blastIntent
-		blastIntent = nil
-		if want == nil then
-			return
-		end
+		local function blastRelease(input)
+			-- scroll/drag veto (the frame swallows this button's own InputChanged, so use the global
+			-- tracker): a touch that moved is a scroll ending over the row, never a toggle.
+			local nowB = os.clock()
+			if (input and DRAGGED_INPUT[input])
+				or (UMBRA_LAST_TOUCH and (nowB - (UMBRA_LAST_TOUCH.at or 0)) < 0.35 and UMBRA_LAST_TOUCH.moved) then
+				blastIntent = nil
+				return
+			end
+			local want = blastIntent
+			blastIntent = nil
+			if want == nil then
+				return
+			end
 		Fight.blastOn = want
 		if want then
 			Fight.blastTickN = 0
@@ -11283,7 +11291,15 @@ end
 			lastRun = os.clock()
 			paint(painted)
 		end
-		local function releaseRun()
+		local function releaseRun(input)
+			-- scroll/drag veto: the frame swallows this button's own InputChanged, so consult the global
+			-- tracker. A moved touch = scroll/drag ending over the row -> cancel the painted intent.
+			local nowR = os.clock()
+			if (input and DRAGGED_INPUT[input])
+				or (UMBRA_LAST_TOUCH and (nowR - (UMBRA_LAST_TOUCH.at or 0)) < 0.35 and UMBRA_LAST_TOUCH.moved) then
+				painted = nil
+				return
+			end
 			local want = painted
 			painted = nil
 			if want == nil then
@@ -11298,8 +11314,8 @@ end
 		click.InputChanged:Connect(function()
 			painted = nil
 		end)
-		click.InputEnded:Connect(function()
-			releaseRun()
+		click.InputEnded:Connect(function(input)
+			releaseRun(input)
 		end)
 		click.MouseButton1Down:Connect(pressPaint)
 		click.MouseButton1Click:Connect(releaseRun)
@@ -11448,7 +11464,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.3",
+		version = "v19.4",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
