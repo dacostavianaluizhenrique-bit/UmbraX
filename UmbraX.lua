@@ -47,9 +47,11 @@ do
 	local g = (type(getgenv) == "function") and getgenv() or _G
 	g.__umbraBootAt = os.clock()
 	g.__umbraBootPlace = game.PlaceId
-	-- a fresh boot means the user wants the tool running again: clear any "closed" cancel flag left
-	-- in this VM by a previous panel close, so hop-to-hop autoload works normally again
+	-- a fresh boot means the user wants the tool running again: clear any "closed" cancel flag AND stale
+	-- close TIME left in this VM by a previous panel close (or a purge-destroy), so hop-to-hop autoload
+	-- works normally. A genuine close re-stamps __umbraClosedAt after this runs.
 	g.__umbraClosed = nil
+	g.__umbraClosedAt = nil
 end
 local UMBRA_RAW = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX.lua"
 -- transient resume markers, one self-destructing flat file per feature: armed ONLY when a hop is
@@ -11511,7 +11513,11 @@ end
 			pcall(UmbraClearResume)
 			pcall(UmbraClearResume, UMBRA_RESUME_CHARGE)
 			pcall(UmbraClearResume, UMBRA_RESUME_ZENKAI)
-			pcall(UmbraQueueClose)
+			-- ONLY an explicit panel close (X) cancels the queued autoload. A purge/re-exec destroy
+			-- must NOT stamp the close-cancel, or a normal re-run makes the next hop "skipped (closed)".
+			if o and o.closed then
+				pcall(UmbraQueueClose)
+			end
 			pcall(function()
 				Fight.stopCharge("destroyed")
 			end)
