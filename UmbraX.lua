@@ -882,6 +882,77 @@ local function onTap(btn, fn, maxHold, silent, noVeto)
 	end)
 end
 
+-- Mobile-first, poison-immune tap for the two controls that must NEVER be blocked: close and auto-blast.
+-- The auto-blast loop taps the skill key with IsMobile=true, which makes the game inject synthetic
+-- touches that corrupt the SHARED press state onTap relies on (stale downAt -> the time/hold reject and
+-- the travel reject fire on every real tap once blasting is on). This handler trusts ONLY the exact input
+-- object that pressed inside THIS button, drops the time-based hold reject entirely, and never reads the
+-- global tracker. guardTravel=false for the title bar (never a scroll target); true for a list row.
+local function onTapTouch(btn, fn, guardTravel, silent)
+	local pressInput, px, py, moved = nil, 0, 0, false
+	local lastAt = -1e9
+	local function isPointer(input)
+		local ut = input and input.UserInputType
+		return ut == Enum.UserInputType.MouseButton1 or ut == Enum.UserInputType.Touch
+	end
+	local function tryFire()
+		local now = os.clock()
+		if now - lastAt < 0.25 then
+			return
+		end
+		lastAt = now
+		if SfxGlobal and SfxGlobal.on and not silent then
+			SfxGlobal.play("boop")
+		end
+		fn()
+	end
+	pcall(function()
+		btn.InputBegan:Connect(function(input)
+			if not isPointer(input) then
+				return
+			end
+			local p = input.Position
+			pressInput, px, py, moved = input, p and p.X or 0, p and p.Y or 0, false
+		end)
+		btn.InputChanged:Connect(function(input)
+			if input ~= pressInput then
+				return
+			end
+			local ut = input.UserInputType
+			if ut ~= Enum.UserInputType.Touch and ut ~= Enum.UserInputType.MouseMovement then
+				return
+			end
+			local p = input.Position
+			if p then
+				local dx, dy = p.X - px, p.Y - py
+				if (dx * dx + dy * dy) > 121 then
+					moved = true
+				end
+			end
+		end)
+		btn.InputEnded:Connect(function(input)
+			if input ~= pressInput then
+				return
+			end
+			pressInput = nil
+			if guardTravel and moved then
+				return
+			end
+			tryFire()
+		end)
+		-- desktop / click-swallowing-device backup; deliberately NOT MouseButton1Click (unreliable on mobile)
+		btn.MouseButton1Up:Connect(function()
+			if pressInput then
+				return
+			end
+			if guardTravel and moved then
+				return
+			end
+			tryFire()
+		end)
+	end)
+end
+
 local function trunc(s, n)
 	s = tostring(s)
 	if #s > n then
@@ -1716,13 +1787,7 @@ local function makeWindow(cfg)
 	onTap(minBtn, function()
 		setMin(not isMin)
 	end, nil, true)
-	onTap(closeBtn, close, nil, true, true)
-	-- close is the title bar, never a scroll target, so a raw click fallback is safe here and keeps the
-	-- button alive no matter what the auto-blast loop does to the shared global touch tracker.
-	pcall(function()
-		closeBtn.MouseButton1Click:Connect(close)
-		closeBtn.MouseButton1Up:Connect(close)
-	end)
+	onTapTouch(closeBtn, close, false, true)
 	attachDrag(win, surface)
 
 	-- entrance: it drops in from slightly below, scales up with a soft overshoot, then the rows fade in
@@ -8590,7 +8655,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.4",
+		version = "v19.5",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11186,7 +11251,7 @@ end
 	end)
 	-- SAME handler as the Ultra instinct toggle: plain onTap (internal press/release/drag-veto), flip +
 	-- animate + save on commit. Replaced the old press-paint/intent wiring that twitched.
-	onTap(blastClick, function()
+	onTapTouch(blastClick, function()
 		local want = not (Fight.blastOn and true or false)
 		Fight.blastOn = want
 		if want then
@@ -11201,7 +11266,7 @@ end
 		end
 		paintBlastSwitch(want)
 		pcall(UmbraSave)
-	end, nil, nil, true)
+	end, true)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -11441,7 +11506,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.4",
+		version = "v19.5",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
