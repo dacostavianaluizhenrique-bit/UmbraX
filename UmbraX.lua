@@ -8576,7 +8576,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.6",
+		version = "v19.7",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11157,50 +11157,23 @@ end
 	blastClick.MouseLeave:Connect(function()
 		tw(blastRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	-- v18.98 press-paint wiring (his UI rule): the knob flips the frame the finger LANDS; the feature
-	-- work runs on release; a drag cancels the intent, so scrolling never toggles this row.
-	local blastIntent = nil
-	blastClick.InputBegan:Connect(function()
-		blastIntent = not (Fight.blastOn and true or false)
-		paintBlastSwitch(blastIntent)
-	end)
-	blastClick.InputChanged:Connect(function()
-		blastIntent = nil
-	end)
-		local function blastRelease(input)
-			-- veto ONLY if THIS touch moved (a scroll/drag). Per-input, so a fresh tap after scrolling is
-			-- clickable immediately - no lockout window. Revert the press-paint so it doesn't sit flipped.
-			if input and DRAGGED_INPUT[input] then
-				blastIntent = nil
-				paintBlastSwitch(Fight.blastOn and true or false)
-				return
-			end
-			local want = blastIntent
-			blastIntent = nil
-			if want == nil then
-				return
-			end
+	-- v19.7: blast toggle uses the SAME shared onTap as every other toggle - flips + repaints only on a real
+	-- tap (release); no press-paint, no touch-down activation, scroll never engages.
+	onTap(blastClick, function()
+		local want = not (Fight.blastOn and true or false)
 		Fight.blastOn = want
 		if want then
 			Fight.blastTickN = 0
 			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
 		else
-			-- stop on the same tap: release the held Q, kill the loop/bus
 			Fight.abStop()
 		end
 		if blastSub.Parent then
 			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
 		end
+		paintBlastSwitch(want)
 		pcall(UmbraSave)
-	end
-	blastClick.InputEnded:Connect(blastRelease)
-	blastClick.MouseButton1Down:Connect(function()
-		if blastIntent == nil then
-			blastIntent = not (Fight.blastOn and true or false)
-			paintBlastSwitch(blastIntent)
-		end
 	end)
-	blastClick.MouseButton1Click:Connect(blastRelease)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
@@ -11286,41 +11259,16 @@ end
 		click.MouseLeave:Connect(function()
 			tw(row, 0.2, { BackgroundColor3 = T.panel })
 		end)
-		local function pressPaint()
-			-- INSTANT VISUAL (his rule): the knob moves the frame your finger lands, never on release.
-			-- The press CONSUMES its own intent, so a fast second tap is a real second toggle.
-			local cur = getOn() and true or false
-			painted = not cur
-			lastRun = os.clock()
-			paint(painted)
-		end
-		local function releaseRun(input)
-			-- veto ONLY if THIS touch moved (scroll/drag) -> per-input, so taps after a scroll are instant,
-			-- no lockout. Revert the press-paint to the real state so a swipe never leaves it flipped.
-			if input and DRAGGED_INPUT[input] then
-				painted = nil
-				paint(getOn() and true or false)
-				return
-			end
-			local want = painted
-			painted = nil
-			if want == nil then
-				return -- release with no press of ours (stray event / drag entered late)
-			end
+		-- Behaves like every other toggle: flips + repaints ONLY on a real tap (release). A touch-down does
+		-- nothing, a scroll/drag does nothing. Uses the SAME shared onTap as the main toggle - no press-paint,
+		-- no intent dance. (Owner 2026-12-16: press-paint caused "goes on when I touch, not clickable after
+		-- scroll" bug reports; he wants normal switch behavior.)
+		onTap(click, function()
+			local want = not (getOn() and true or false)
 			pcall(onToggle, want)
+			paint(want)
 			pcall(UmbraSave)
-		end
-		-- press paints instantly; release runs the work. A drag clears the intent (InputChanged), so
-		-- scrolling NEVER toggles - same protection as the old onTap, one tap = one state flip.
-		click.InputBegan:Connect(pressPaint)
-		click.InputChanged:Connect(function()
-			painted = nil
 		end)
-		click.InputEnded:Connect(function(input)
-			releaseRun(input)
-		end)
-		click.MouseButton1Down:Connect(pressPaint)
-		click.MouseButton1Click:Connect(releaseRun)
 		return sub
 	end
 
@@ -11466,7 +11414,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.6",
+		version = "v19.7",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
