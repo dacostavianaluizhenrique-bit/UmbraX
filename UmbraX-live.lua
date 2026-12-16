@@ -1812,26 +1812,45 @@ local function makeWindow(cfg)
 	onTapTouch(closeBtn, close, false, true)
 	attachDrag(win, surface)
 
-	-- entrance: it drops in from slightly below, scales up with a soft overshoot, then the rows fade in
-	-- one after another. Back.Out gives the settle; nothing here snaps.
-	win.Position = win.Position + UDim2.fromOffset(0, 14)
-	tw(win, 0.42, { Position = win.Position - UDim2.fromOffset(0, 14) },
-		Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-	tw(scale, 0.42, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	-- entrance: hold the whole reveal until the splash is gone. The panel already sits in its hidden
+	-- pre-state (Scale 0.86, GroupTransparency 1); if the tweens ran now they'd play invisible behind the
+	-- splash and be finished by the time it fades. So park it hidden, wait for Splash.done (capped so a
+	-- stuck splash can never freeze the reveal), then drop-in + scale-up + staggered rows.
+	local origPos = win.Position
+	win.Position = origPos + UDim2.fromOffset(0, 14)
 	if HAS_GROUP_TRANSPARENCY then
-		tw(win, 0.34, { GroupTransparency = 0 })
+		pcall(function()
+			win.GroupTransparency = 1
+		end)
 	end
+	local revealRows = {}
 	pcall(function()
-		local rows = win.scroll:GetChildren()
-		local k = 0
-		for _, r in ipairs(rows) do
+		for _, r in ipairs(win.scroll:GetChildren()) do
 			if r.ClassName == "Frame" and r.LayoutOrder > 0 then
-				k = k + 1
 				r.BackgroundTransparency = 1
-				task.delay(0.16 + k * 0.055, function()
-					tw(r, 0.3, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quart)
-				end)
+				revealRows[#revealRows + 1] = r
 			end
+		end
+	end)
+	task.spawn(function()
+		local guard = 0
+		while not Splash.done and guard < 200 do
+			task.wait(0.05)
+			guard = guard + 1
+		end
+		tw(win, 0.42, { Position = origPos }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		tw(scale, 0.42, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		if HAS_GROUP_TRANSPARENCY then
+			tw(win, 0.34, { GroupTransparency = 0 })
+		end
+		local k = 0
+		for _, r in ipairs(revealRows) do
+			k = k + 1
+			task.delay(0.16 + k * 0.055, function()
+				if r and r.Parent then
+					tw(r, 0.3, { BackgroundTransparency = 0 }, Enum.EasingStyle.Quart)
+				end
+			end)
 		end
 	end)
 
@@ -8677,7 +8696,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v19.6",
+		version = "v19.7",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11536,7 +11555,7 @@ end
 	}, list)
 
 	api = {
-		version = "v19.6",
+		version = "v19.7",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
