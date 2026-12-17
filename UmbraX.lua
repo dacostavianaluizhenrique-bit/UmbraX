@@ -1454,36 +1454,40 @@ end
 -- Chunk-level tab system: a left rail of icon tabs that fade the tagged rows in/out. Kept OUTSIDE the
 -- panel build function so it doesn't add to that function's local count (Luau 200-local limit).
 local function tabSetAlpha(row, a)
-	row.BackgroundTransparency = a
+	if row.BackgroundTransparency < 1 then
+		row.BackgroundTransparency = a
+	end
 	for _, d in ipairs(row:GetDescendants()) do
-		if d:IsA("GuiObject") then
+		if d:IsA("GuiObject") and d.BackgroundTransparency < 1 then
 			d.BackgroundTransparency = a
 		end
-		if d:IsA("TextLabel") or d:IsA("TextButton") then
+		if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.TextTransparency < 1 then
 			d.TextTransparency = a
 		end
-		if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+		if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and d.ImageTransparency < 1 then
 			d.ImageTransparency = a
 		end
-		if d:IsA("UIStroke") then
+		if d:IsA("UIStroke") and d.Transparency < 1 then
 			d.Transparency = a
 		end
 	end
 end
 local function tabTweenAlpha(row, a, t)
 	t = t or 0.16
-	tw(row, t, { BackgroundTransparency = a })
+	if row.BackgroundTransparency < 1 then
+		tw(row, t, { BackgroundTransparency = a })
+	end
 	for _, d in ipairs(row:GetDescendants()) do
-		if d:IsA("GuiObject") then
+		if d:IsA("GuiObject") and d.BackgroundTransparency < 1 then
 			tw(d, t, { BackgroundTransparency = a })
 		end
-		if d:IsA("TextLabel") or d:IsA("TextButton") then
+		if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.TextTransparency < 1 then
 			tw(d, t, { TextTransparency = a })
 		end
-		if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+		if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and d.ImageTransparency < 1 then
 			tw(d, t, { ImageTransparency = a })
 		end
-		if d:IsA("UIStroke") then
+		if d:IsA("UIStroke") and d.Transparency < 1 then
 			tw(d, t, { Transparency = a })
 		end
 	end
@@ -8945,7 +8949,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.16",
+		version = "v20.17",
 		size = Vector2.new(440, 300),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11891,7 +11895,7 @@ end
 		Size = UDim2.new(1, 0, 0, 16),
 		BackgroundTransparency = 1,
 		Font = FONT,
-		Text = "UmbraX v20.16",
+		Text = "UmbraX v20.17",
 		TextSize = 10,
 		TextColor3 = T.ghost,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -11899,7 +11903,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.16",
+		version = "v20.17",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
