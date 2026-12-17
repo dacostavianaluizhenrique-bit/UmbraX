@@ -9332,7 +9332,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.38",
+		version = "v20.39",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9400,7 +9400,7 @@ local buildOk, buildErr = pcall(function()
 
 	local track = new("Frame", {
 		Size = UDim2.fromOffset(38, 20),
-		Position = UDim2.new(1, -3, 0.5, 0),
+		Position = UDim2.new(1, 7, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundColor3 = T.track,
 		BorderSizePixel = 0,
@@ -9418,7 +9418,7 @@ local buildOk, buildErr = pcall(function()
 
 	local toggleClick = new("TextButton", {
 		Size = UDim2.fromOffset(54, 30),
-		Position = UDim2.new(1, -3, 0.5, 0),
+		Position = UDim2.new(1, 7, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -11880,7 +11880,7 @@ end
 	addRowIcon(chargeRow, "orb")
 	local chargeTrack = new("Frame", {
 		Size = UDim2.fromOffset(38, 20),
-		Position = UDim2.new(1, -3, 0.5, 0),
+		Position = UDim2.new(1, 7, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundColor3 = T.track,
 		BorderSizePixel = 0,
@@ -11914,7 +11914,7 @@ end
 
 	local chargeClick = new("TextButton", {
 		Size = UDim2.fromOffset(54, 30),
-		Position = UDim2.new(1, -3, 0.5, 0),
+		Position = UDim2.new(1, 7, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -11973,7 +11973,7 @@ end
 	addRowIcon(blastRow, "bolt")
 	local blastTrack = new("Frame", {
 		Size = UDim2.fromOffset(38, 20),
-		Position = UDim2.new(1, -3, 0.5, 0),
+		Position = UDim2.new(1, 7, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundColor3 = T.track,
 		BorderSizePixel = 0,
@@ -12004,7 +12004,7 @@ end
 	end
 	local blastClick = new("TextButton", {
 		Size = UDim2.fromOffset(54, 30),
-		Position = UDim2.new(1, -3, 0.5, 0),
+		Position = UDim2.new(1, 7, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -12075,7 +12075,7 @@ end
 		end
 		local track = new("Frame", {
 			Size = UDim2.fromOffset(38, 20),
-			Position = UDim2.new(1, -3, 0.5, 0),
+			Position = UDim2.new(1, 7, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
 			BackgroundColor3 = T.track,
 			BorderSizePixel = 0,
@@ -12107,7 +12107,7 @@ end
 		end
 		local click = new("TextButton", {
 			Size = UDim2.fromOffset(54, 30),
-			Position = UDim2.new(1, -3, 0.5, 0),
+			Position = UDim2.new(1, 7, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
@@ -12220,7 +12220,7 @@ end
 		pcall(function() sub.TextTruncate = Enum.TextTruncate.AtEnd end)
 		local pill = new("Frame", {
 			Size = UDim2.fromOffset(46, 20),
-			Position = UDim2.new(1, -3, 0.5, 0),
+			Position = UDim2.new(1, 7, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
 			BackgroundColor3 = T.track,
 			BorderSizePixel = 0,
@@ -12267,7 +12267,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.38",
+		version = "v20.39",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
