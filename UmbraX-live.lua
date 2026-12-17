@@ -1616,14 +1616,14 @@ local function makeTabbed(frame, body, tabs)
 	local tabToggle = new("TextButton", {
 		Name = "TabToggle",
 		Size = UDim2.fromOffset(24, 24),
-		Position = UDim2.new(1, -96, 0.5, 0),
+		Position = UDim2.new(0, 6, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
 		BackgroundColor3 = Color3.fromRGB(28, 28, 33),
 		BackgroundTransparency = 0.35,
 		BorderSizePixel = 0,
-		Text = "<",
+		Text = "☰",
 		Font = FONT_BOLD,
-		TextSize = 14,
+		TextSize = 16,
 		TextColor3 = T.sub,
 		AutoButtonColor = false,
 		ZIndex = 3,
@@ -1632,7 +1632,6 @@ local function makeTabbed(frame, body, tabs)
 	hover(tabToggle, { BackgroundTransparency = 0, TextColor3 = T.text }, { BackgroundTransparency = 0.35, TextColor3 = T.sub })
 	local function setCollapsed(on)
 		collapsed = on
-		tabToggle.Text = on and ">" or "<"
 		if on then
 			tw(rail, 0.22, { Position = UDim2.new(0, -RAILW, 0, 36) })
 			if body then
@@ -1719,7 +1718,7 @@ local function makeWindow(cfg)
 
 	local dia = new("Frame", {
 		Size = UDim2.fromOffset(9, 9),
-		Position = UDim2.new(0, 15, 0.5, 0),
+		Position = UDim2.new(0, 36, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
 		BackgroundColor3 = T.text,
 		Rotation = 45,
@@ -1730,7 +1729,7 @@ local function makeWindow(cfg)
 
 	local titleLbl = new("TextLabel", {
 		Size = UDim2.new(0, 172, 0, 16),
-		Position = UDim2.new(0, 32, 0.5, 0),
+		Position = UDim2.new(0, 54, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
 		BackgroundTransparency = 1,
 		Font = FONT_BOLD,
@@ -1754,7 +1753,7 @@ local function makeWindow(cfg)
 	if cfg.version then
 		new("TextLabel", {
 			Size = UDim2.new(0, 50, 0, 12),
-			Position = UDim2.new(0, 32 + 150, 0.5, 0),
+			Position = UDim2.new(0, 54 + 150, 0.5, 0),
 			AnchorPoint = Vector2.new(0, 0.5),
 			BackgroundTransparency = 1,
 			Font = FONT_MED,
@@ -8955,7 +8954,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.20",
+		version = "v20.21",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11887,7 +11886,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.20",
+		version = "v20.21",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
