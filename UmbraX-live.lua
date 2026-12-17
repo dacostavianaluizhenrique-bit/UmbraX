@@ -8665,7 +8665,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.4",
+		version = "v20.5",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11280,65 +11280,18 @@ end
 	blastClick.MouseLeave:Connect(function()
 		tw(blastRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	-- Auto Blast: paint the knob the INSTANT of touch (instant visual), but only COMMIT on release if the
-	-- finger stayed within 11px. A scroll travels >11px -> the knob snaps back to its real state and nothing
-	-- toggles. Press-paint + travel-cancel = instant feedback AND scrolling never flips the row.
-	local abIntent, abDown, abPressed, abPainted, abLast = nil, nil, false, false, -1e9
-	local function abPaint(on)
-		paintBlastSwitch(on)
-		if blastSub.Parent then
-			blastSub.Text = on and "aimed blasts, no lock-on needed" or "Off"
-		end
-	end
-	local function abPress(x, y)
-		local now = os.clock()
-		if now - abLast < 0.25 then
-			return
-		end
-		abLast = now
-		abPressed = true
-		abPainted = false
-		abIntent = not (Fight.blastOn and true or false)
-		abDown = x and { X = x, Y = y } or nil
-		-- hold the paint ~90ms: a scroll moves within that window so it NEVER flickers; a real tap settles
-		-- and paints (or, if lifted sooner, paints on release below).
-		task.delay(0.09, function()
-			if abPressed and not abPainted and abIntent ~= nil then
-				abPainted = true
-				abPaint(abIntent)
-			end
-		end)
-	end
-	local function abMove(x, y)
-		if not abPressed or not abDown or not x then
-			return
-		end
-		local dx, dy = x - abDown.X, y - abDown.Y
-		if (dx * dx + dy * dy) > 121 then
-			abPressed = false
-			abIntent = nil
-			if abPainted then
-				abPainted = false
-				abPaint(Fight.blastOn and true or false)
-			end
-		end
-	end
-	local function abRelease()
-		if not abPressed then
-			return
-		end
-		abPressed = false
-		local want = abIntent
-		abIntent = nil
-		if want == nil then
-			return
-		end
-		if not abPainted then
-			abPaint(want)
-		end
-		abPainted = false
+	-- Auto Blast uses the EXACT same tap logic as every other toggle: onTap flips the state, paints the
+	-- switch AND starts/stops the feature in ONE call, so the visual can never lead the internal state.
+	-- (The old press-paint painted on a timer but committed on release - a dropped InputEnded left it "off"
+	-- on screen while blasting kept running = "visually off, internally on".) The switch-sized hitbox
+	-- (v20.4) already keeps scrolls off the row, and UMBRA_BLASTING keeps the veto from eating the tap.
+	onTap(blastClick, function()
+		local want = not (Fight.blastOn and true or false)
 		Fight.blastOn = want
-		print("[AB] commit on release, want=" .. tostring(want) .. " abOn=" .. tostring(Fight.abOn))
+		paintBlastSwitch(want)
+		if blastSub.Parent then
+			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
+		end
 		if want then
 			Fight.blastTickN = 0
 			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
@@ -11347,34 +11300,6 @@ end
 			Fight.blastOn = false
 		end
 		pcall(UmbraSave)
-	end
-	pcall(function()
-		blastClick.InputBegan:Connect(function(input)
-			local ut = input.UserInputType
-			if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then
-				local p = input.Position
-				abPress(p and p.X or 0, p and p.Y or 0)
-			end
-		end)
-		blastClick.InputChanged:Connect(function(input)
-			local ut = input.UserInputType
-			if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseMovement then
-				local p = input.Position
-				abMove(p and p.X or 0, p and p.Y or 0)
-			end
-		end)
-		blastClick.InputEnded:Connect(function(input)
-			local ut = input.UserInputType
-			if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then
-				abRelease()
-			end
-		end)
-		blastClick.MouseButton1Down:Connect(function(x, y)
-			abPress(x, y)
-		end)
-		blastClick.MouseButton1Up:Connect(function()
-			abRelease()
-		end)
 	end)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
@@ -11617,7 +11542,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.4",
+		version = "v20.5",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -11744,6 +11669,11 @@ end
 	end
 	if Fight.partySpamOn then
 		pcall(Fight.setAutoPartySpam, true)
+	end
+	-- Ultra instinct (dodge): the build-time arm can run before the world is ready, so re-arm here at
+	-- full identity once everything is up. Guarded so it never double-arms if the inline arm already won.
+	if Dodge.wantOn and not Dodge.enabled then
+		pcall(Dodge.arm)
 	end
 	-- anti-AFK: always on while the tool runs, no control - keeps the game's idle clock from ever
 	-- reaching the 900s AfkTeleportRequest that would hop us out of training
