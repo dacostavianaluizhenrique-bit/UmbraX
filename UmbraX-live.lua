@@ -8602,21 +8602,28 @@ pcall(UmbraLoad)
 -- We do NOT delete the marker here - only after the worker is confirmed running (build-end), so a crash
 -- mid-load can't lose the resume.
 pcall(function()
-	if UmbraReadResume() then
-		Fight.autoTrainOn = true
-		Fight.autoTrainNext = 0
-		Fight.bootPersist = "true (resume file)"
-		print("[UmbraX] resume marker found -> autotrain=true (will clear once worker runs)")
+	-- The newest queued payload carries the user's LAST intent as getgenv.__umbraAutoTrainWanted. If it is
+	-- explicitly FALSE, that OVERRIDES any stale disk marker (the marker can be left armed by an in-flight
+	-- world-hop that fired before the toggle went off). Only when the signal is not an explicit OFF do we
+	-- honour the marker / same-VM backup.
+	local okG, g = pcall(function() return getgenv() end)
+	local gv = okG and type(g) == "table" and g.__umbraAutoTrainWanted
+	if gv == false then
+		Fight.autoTrainOn = false
+		UmbraClearResume()
+		Fight.bootPersist = "false (explicit off)"
+		print("[AT] resume: genv OFF -> staying off, stale marker cleared")
 		return
 	end
-	local okG, g = pcall(function() return getgenv() end)
-	if okG and type(g) == "table" and g.__umbraAutoTrainWanted == true then
+	if UmbraReadResume() or gv == true then
 		Fight.autoTrainOn = true
 		Fight.autoTrainNext = 0
-		Fight.bootPersist = "true (resume signal)"
-	else
-		Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
+		Fight.bootPersist = "true (resume)"
+		print("[AT] resuming autoTrain, marker=" .. tostring(UmbraReadResume()) .. " genv=" .. tostring(gv))
+		return
 	end
+	Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
+end)
 end)
 -- AUTO CHARGE resume: same transient-marker-first logic as Auto Train (marker survives the hop, the
 -- getgenv payload flag is only a same-VM backup). Cleared at build-end once the ac worker is running.
@@ -8704,7 +8711,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.8",
+		version = "v20.9",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10335,6 +10342,7 @@ end
 function Fight.setAutoTrain(on)
 	on = on and true or false
 	Fight.autoTrainOn = on
+	print("[AT] setAutoTrain -> " .. tostring(on) .. " (loop=" .. tostring(Fight.autoTrainLoop) .. ")")
 	if on then
 		Fight.autoTrainNext = 0
 		Fight.startAutoTrainLoop()
@@ -11656,7 +11664,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.8",
+		version = "v20.9",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
