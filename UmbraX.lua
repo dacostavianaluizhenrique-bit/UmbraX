@@ -1597,7 +1597,7 @@ local Icons = {}
 pcall(function()
 	if getcustomasset and game and game.HttpGet then
 		for _, nm in ipairs(ICON_NAMES) do
-			local file = "umbrax_icon2_" .. nm .. ".png"
+			local file = "umbrax_icon3_" .. nm .. ".png"
 			local ok = pcall(function()
 				if not (isfile and isfile(file)) then
 					writefile(file, game:HttpGet(ICONS_BASE .. nm .. ".png"))
@@ -9332,7 +9332,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.35",
+		version = "v20.36",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12267,7 +12267,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.35",
+		version = "v20.36",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
