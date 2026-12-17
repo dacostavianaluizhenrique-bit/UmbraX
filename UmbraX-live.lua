@@ -1685,7 +1685,7 @@ local function makeTabbed(frame, body, tabs)
 		BackgroundColor3 = T.stroke,
 		BackgroundTransparency = 0.25,
 		BorderSizePixel = 0,
-		ZIndex = 4,
+		ZIndex = 10,
 	}, frame, "stroke")
 	if body then
 		body.Position = UDim2.new(0, RAILW, 0, 32)
@@ -2165,7 +2165,7 @@ local function makeWindow(cfg)
 			end
 			pcall(function()
 				winCorner.CornerRadius = UDim.new(0, 12)
-				win.BackgroundColor3 = Color3.fromRGB(14, 14, 17)
+				win.BackgroundColor3 = T.surface
 				winStroke.Transparency = 0.1
 			end)
 			tw(win, 0.34, { Size = expanded, Position = homePos },
