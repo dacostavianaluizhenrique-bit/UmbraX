@@ -1541,32 +1541,66 @@ local function makeTabbed(frame, body, tabs)
 			labels[nm].TextColor3 = on and Color3.fromRGB(240, 240, 245) or Color3.fromRGB(122, 122, 132)
 		end
 	end
+	local SLIDE = 300
+	local slideTok = 0
 	local function applyTab(name, instant)
+		-- re-clicking the tab you're already on does nothing (his: "it wont work if i click on the tab i am
+		-- already at"); instant = first build still lays the rows out.
+		if current == name and not instant then
+			return
+		end
+		local prev = current
 		current = name
 		for nm in pairs(btns) do
 			styleBtn(nm, nm == name)
 		end
+		slideTok = slideTok + 1
+		local myTok = slideTok
+		if instant or not prev then
+			for _, r in ipairs(rows) do
+				r.row.Visible = (r.tab == name)
+			end
+			return
+		end
+		local inRows, outRows = {}, {}
 		for _, r in ipairs(rows) do
 			if r.tab == name then
-				r.row.Visible = true
-				if not instant then
-					tabHidden(r.row)
-					tabFade(r.row, 0)
-				end
-			else
-				if instant then
-					r.row.Visible = false
-				elseif r.row.Visible then
-					tabFade(r.row, 1)
-					local tab = r.tab
-					task.delay(0.18, function()
-						if current ~= tab then
-							r.row.Visible = false
-						end
-					end)
-				end
+				inRows[#inRows + 1] = r.row
+			elseif r.tab == prev and r.row.Visible then
+				outRows[#outRows + 1] = r.row
 			end
 		end
+		-- SLIDE OUT to the right (and fade). Changing a row's Position does NOT re-run UIListLayout, so the
+		-- tween holds while this phase plays.
+		for _, row in ipairs(outRows) do
+			tw(row, 0.16, { Position = row.Position + UDim2.fromOffset(SLIDE, 0) })
+			tabFade(row, 1, 0.16)
+		end
+		-- swap visibility in ONE frame (both tabs never sit in the layout at once = no flicker), incoming
+		-- start hidden-but-laid-out, then after the layout settles SLIDE IN from the left, synced.
+		task.delay(0.16, function()
+			if myTok ~= slideTok then
+				return
+			end
+			for _, row in ipairs(outRows) do
+				row.Visible = false
+			end
+			for _, row in ipairs(inRows) do
+				row.Visible = true
+				tabHidden(row)
+			end
+			task.delay(0.05, function()
+				if myTok ~= slideTok then
+					return
+				end
+				for _, row in ipairs(inRows) do
+					local p0 = row.Position
+					row.Position = p0 + UDim2.fromOffset(-SLIDE, 0)
+					tw(row, 0.18, { Position = p0 })
+					tabFade(row, 0, 0.18)
+				end
+			end)
+		end)
 	end
 	for i, t in ipairs(tabs) do
 		local b = new("TextButton", {
@@ -2074,16 +2108,25 @@ local function makeWindow(cfg)
 		confirmBtn("No", false, function()
 			dismissConfirm()
 		end)
-		-- pure opacity fade (no scale): a=1 invisible, a=0 fully shown. Covers card bg, its GuiObject
-		-- children (incl. the Yes/No boxes), their text and every stroke, so nothing pops or grows.
+		-- pure opacity fade (no scale). CRITICAL grey-box rule (learned the hard way TWICE): animate
+		-- BackgroundTransparency ONLY on objects that actually own a background (Frame / TextButton /
+		-- ImageButton). NEVER on a TextLabel/ImageLabel - its BackgroundColor3 defaults to grey, so making
+		-- its bg opaque paints a grey box behind the text (that was the "message is grey" bug). Text labels
+		-- fade via TextTransparency; their bg stays transparent.
+		local function bgOwner(d)
+			return d:IsA("Frame") or d:IsA("TextButton") or d:IsA("ImageButton")
+		end
 		local function cset(a)
 			card.BackgroundTransparency = a
 			for _, d in ipairs(card:GetDescendants()) do
-				if d:IsA("GuiObject") then
+				if bgOwner(d) then
 					d.BackgroundTransparency = a
 				end
 				if d:IsA("TextLabel") or d:IsA("TextButton") then
 					d.TextTransparency = a
+				end
+				if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+					d.ImageTransparency = a
 				end
 				if d:IsA("UIStroke") then
 					d.Transparency = a
@@ -2093,11 +2136,14 @@ local function makeWindow(cfg)
 		local function cfade(a, dur)
 			tw(card, dur, { BackgroundTransparency = a })
 			for _, d in ipairs(card:GetDescendants()) do
-				if d:IsA("GuiObject") then
+				if bgOwner(d) then
 					tw(d, dur, { BackgroundTransparency = a })
 				end
 				if d:IsA("TextLabel") or d:IsA("TextButton") then
 					tw(d, dur, { TextTransparency = a })
+				end
+				if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+					tw(d, dur, { ImageTransparency = a })
 				end
 				if d:IsA("UIStroke") then
 					tw(d, dur, { Transparency = a })
@@ -9093,7 +9139,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.25",
+		version = "v20.26",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12025,7 +12071,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.25",
+		version = "v20.26",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
