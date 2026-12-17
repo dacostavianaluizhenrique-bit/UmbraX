@@ -1485,7 +1485,7 @@ local function tabFade(row, a, t)
 	end
 end
 local function makeTabbed(frame, body, tabs)
-	local RAILW = 76
+	local RAILW = 98
 	local rail = new("Frame", {
 		Name = "TabRail",
 		Size = UDim2.new(0, RAILW, 1, -36),
@@ -1989,25 +1989,112 @@ local function makeWindow(cfg)
 	onTap(minBtn, function()
 		setMin(not isMin)
 	end, nil, true)
-	-- close fires on TOUCH (press), not release, so a single tap always works (no double-tap, no
-	-- release/hold rejection). Debounced so Touch+MouseButton1Down can't run the fade twice.
-	local closeLast = -1e9
-	local function fireClose()
-		local now = os.clock()
-		if now - closeLast < 0.25 then
+	-- SAFER CLOSE: fires only on RELEASE (InputEnded / MouseButton1Up), so a graze that doesn't complete a
+	-- press-and-lift on the button can't act. Instead of closing straight away it fades in a confirm card:
+	-- YES closes, NO or a tap on the dim backdrop cancels. YES/NO are both uncolored plain cards.
+	local confirmShown = false
+	local dismissConfirm
+	local function showConfirm()
+		if confirmShown then
 			return
 		end
-		closeLast = now
-		close()
+		confirmShown = true
+		local back = new("TextButton", {
+			Name = "CloseConfirmBack",
+			Size = UDim2.fromScale(1, 1),
+			Position = UDim2.fromScale(0, 0),
+			BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Text = "",
+			AutoButtonColor = false,
+			Active = true,
+			ZIndex = 50,
+		}, gui)
+		local card = new("Frame", {
+			Size = UDim2.fromOffset(284, 132),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundColor3 = T.panel,
+			BorderSizePixel = 0,
+			Active = true,
+			ZIndex = 51,
+		}, gui)
+		new("UICorner", { CornerRadius = UDim.new(0, 14) }, card)
+		new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.1 }, card)
+		local cScale = new("UIScale", { Scale = 0.92 }, card)
+		new("TextLabel", {
+			Size = UDim2.new(1, -28, 0, 52),
+			Position = UDim2.new(0, 14, 0, 14),
+			BackgroundTransparency = 1,
+			Font = FONT_MED,
+			Text = "Are you sure you want to close UmbraX?",
+			TextWrapped = true,
+			TextSize = 14,
+			TextColor3 = T.text,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			ZIndex = 52,
+		}, card)
+		local function confirmBtn(text, isLeft, cb)
+			local b = new("TextButton", {
+				Size = UDim2.new(0.5, -20, 0, 34),
+				Position = UDim2.new(isLeft and 0 or 0.5, isLeft and 14 or 6, 1, -46),
+				BackgroundColor3 = Color3.fromRGB(28, 28, 33),
+				BorderSizePixel = 0,
+				Text = text,
+				Font = FONT_BOLD,
+				TextSize = 13,
+				TextColor3 = T.text,
+				AutoButtonColor = false,
+				ZIndex = 52,
+			}, card)
+			new("UICorner", { CornerRadius = UDim.new(0, 8) }, b)
+			new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.3 }, b)
+			hover(b, { BackgroundColor3 = T.panelHi }, { BackgroundColor3 = Color3.fromRGB(28, 28, 33) })
+			onTap(b, cb, nil, true)
+			return b
+		end
+		confirmBtn("Yes", true, function()
+			dismissConfirm()
+			close()
+		end)
+		confirmBtn("No", false, function()
+			dismissConfirm()
+		end)
+		dismissConfirm = function()
+			if not confirmShown then
+				return
+			end
+			confirmShown = false
+			pcall(function()
+				tw(back, 0.14, { BackgroundTransparency = 1 })
+				tw(cScale, 0.14, { Scale = 0.92 })
+			end)
+			task.delay(0.16, function()
+				pcall(function()
+					card:Destroy()
+					back:Destroy()
+				end)
+			end)
+		end
+		onTap(back, function()
+			dismissConfirm()
+		end, nil, true)
+		task.defer(function()
+			pcall(function()
+				tw(back, 0.16, { BackgroundTransparency = 0.45 })
+				tw(cScale, 0.16, { Scale = 1 })
+			end)
+		end)
 	end
 	pcall(function()
-		closeBtn.InputBegan:Connect(function(input)
+		closeBtn.InputEnded:Connect(function(input)
 			local ut = input.UserInputType
 			if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then
-				fireClose()
+				showConfirm()
 			end
 		end)
-		closeBtn.MouseButton1Down:Connect(fireClose)
+		closeBtn.MouseButton1Up:Connect(showConfirm)
 	end)
 	attachDrag(win, surface)
 
@@ -8962,7 +9049,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.22",
+		version = "v20.23",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11894,7 +11981,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.22",
+		version = "v20.23",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
