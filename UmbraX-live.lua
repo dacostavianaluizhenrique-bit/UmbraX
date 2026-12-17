@@ -2145,6 +2145,10 @@ local function makeWindow(cfg)
 			if divF then
 				divF.Visible = false
 			end
+			local botF = win:FindFirstChild("BottomDrag")
+			if botF then
+				botF.Visible = false
+			end
 			ballBtn.Visible = true
 			ballArt.Visible = true
 			pcall(function()
@@ -2169,6 +2173,10 @@ local function makeWindow(cfg)
 			local divR = win:FindFirstChild("RailDivider")
 			if divR then
 				divR.Visible = true
+			end
+			local botR = win:FindFirstChild("BottomDrag")
+			if botR then
+				botR.Visible = true
 			end
 			pcall(function()
 				winCorner.CornerRadius = UDim.new(0, 12)
@@ -2393,6 +2401,20 @@ local function makeWindow(cfg)
 		closeBtn.MouseButton1Up:Connect(showConfirm)
 	end)
 	attachDrag(win, surface)
+	-- invisible bottom drag strip (same height as the top handle) so the panel can also be grabbed from its
+	-- bottom edge. Fully transparent; hidden while minimized so it can't fight the ball's own drag.
+	local bottomBar = new("TextButton", {
+		Name = "BottomDrag",
+		Size = UDim2.new(1, 0, 0, 32),
+		Position = UDim2.new(0, 0, 1, -32),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Text = "",
+		AutoButtonColor = false,
+		Active = true,
+		ZIndex = 2,
+	}, win)
+	attachDrag(win, bottomBar)
 
 	-- entrance: hold the whole reveal until the splash is gone. The panel already sits in its hidden
 	-- pre-state (Scale 0.86, GroupTransparency 1); if the tweens ran now they'd play invisible behind the
@@ -9352,7 +9374,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.48",
+		version = "v20.49",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12294,7 +12316,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.48",
+		version = "v20.49",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
