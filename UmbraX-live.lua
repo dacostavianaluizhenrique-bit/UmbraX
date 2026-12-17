@@ -682,6 +682,7 @@ local T = {
 	rail = Color3.fromRGB(9, 9, 12),
 	tabActive = Color3.fromRGB(25, 25, 32),
 	button = Color3.fromRGB(28, 28, 33),
+	track = Color3.fromRGB(24, 24, 29),
 	accent = Color3.fromRGB(126, 104, 255),
 	gradTop = Color3.fromRGB(139, 123, 255),
 	gradBot = Color3.fromRGB(91, 200, 255),
@@ -704,19 +705,19 @@ UMBRA_THEME = {
 	themes = {
 		{ name = "Umbra Purple", c = {
 			{14,14,17},{17,17,21},{9,9,12},{17,17,20},{25,25,30},{25,25,32},{40,40,46},{28,28,33},
-			{126,104,255},{139,123,255},{91,200,255},{72,72,80},{10,10,12} } },
+			{126,104,255},{139,123,255},{91,200,255},{72,72,80},{10,10,12},{24,24,29} } },
 		{ name = "Crimson", c = {
 			{48,18,26},{58,22,32},{44,16,24},{84,28,44},{108,36,56},{150,40,72},{160,70,92},{120,38,60},
-			{244,80,104},{255,120,134},{255,70,128},{170,90,110},{34,13,19} } },
+			{244,80,104},{255,120,134},{255,70,128},{170,90,110},{34,13,19},{70,24,38} } },
 		{ name = "Cyan", c = {
 			{20,36,52},{26,46,66},{18,32,48},{30,58,84},{40,76,108},{46,104,150},{70,120,160},{46,82,116},
-			{84,214,255},{136,236,255},{84,164,255},{90,140,170},{16,28,42} } },
+			{84,214,255},{136,236,255},{84,164,255},{90,140,170},{16,28,42},{26,52,74} } },
 		{ name = "Emerald", c = {
 			{20,44,36},{26,54,44},{18,38,30},{30,70,54},{42,90,68},{40,120,84},{70,130,100},{44,94,68},
-			{84,236,156},{142,255,192},{84,255,214},{90,150,120},{16,34,26} } },
+			{84,236,156},{142,255,192},{84,255,214},{90,150,120},{16,34,26},{26,64,48} } },
 		{ name = "Solar", c = {
 			{48,36,18},{60,44,22},{44,32,16},{84,62,28},{110,80,38},{150,104,40},{160,120,60},{120,84,36},
-			{255,186,78},{255,216,128},{255,156,66},{170,130,68},{34,26,14} } },
+			{255,186,78},{255,216,128},{255,156,66},{170,130,68},{34,26,14},{86,64,28} } },
 	},
 }
 function UMBRA_THEME.nameOf(idx)
@@ -759,6 +760,7 @@ function UMBRA_THEME.set(idx)
 		T.stroke = umbraRGB(c[7])
 		T.button = umbraRGB(c[8])
 		T.accent = umbraRGB(c[9])
+		T.track = umbraRGB(c[14])
 		T.gradTop = umbraRGB(c[10])
 		T.gradBot = umbraRGB(c[11])
 		T.ghost = umbraRGB(c[12])
@@ -9315,7 +9317,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.33",
+		version = "v20.34",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9385,7 +9387,7 @@ local buildOk, buildErr = pcall(function()
 		Size = UDim2.fromOffset(38, 20),
 		Position = UDim2.new(1, -8, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
-		BackgroundColor3 = Color3.fromRGB(24, 24, 29),
+		BackgroundColor3 = T.track,
 		BorderSizePixel = 0,
 	}, toggleRow)
 	new("UICorner", { CornerRadius = UDim.new(0, 10) }, track)
@@ -9429,7 +9431,7 @@ local buildOk, buildErr = pcall(function()
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
-		tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
+		tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 		tw(trackStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		toggleSub.Text = on and "On: dodges attacks" or "Off"
 		if not on then
@@ -9453,7 +9455,7 @@ local buildOk, buildErr = pcall(function()
 		local on = toggleState.on and true or false
 		knob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
 		knob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
-		track.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
+		track.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track
 		trackStroke.Transparency = on and 0.9 or 0.4
 		toggleSub.Text = on and "On: dodges attacks" or "Off"
 		toggleSub.TextColor3 = on and T.text or T.sub
@@ -9494,7 +9496,7 @@ local buildOk, buildErr = pcall(function()
 		Size = UDim2.fromOffset(38, 20),
 		Position = UDim2.new(1, -12, 0, 14),
 		AnchorPoint = Vector2.new(1, 0),
-		BackgroundColor3 = Color3.fromRGB(24, 24, 29),
+		BackgroundColor3 = T.track,
 		BorderSizePixel = 0,
 	}, avoidRow)
 	new("UICorner", { CornerRadius = UDim.new(0, 10) }, avoidTrack)
@@ -9523,7 +9525,7 @@ local buildOk, buildErr = pcall(function()
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
-		tw(avoidTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
+		tw(avoidTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 		tw(avoidStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		avoidSub.TextColor3 = on and T.text or T.sub
 		pcall(UmbraSave)
@@ -9540,7 +9542,7 @@ local buildOk, buildErr = pcall(function()
 		local on = Dodge.avoidEnabled and true or false
 		avoidKnob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
 		avoidKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
-		avoidTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
+		avoidTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track
 		avoidStroke.Transparency = on and 0.9 or 0.4
 		avoidSub.TextColor3 = on and T.text or T.sub
 	end
@@ -11865,7 +11867,7 @@ end
 		Size = UDim2.fromOffset(38, 20),
 		Position = UDim2.new(1, -8, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
-		BackgroundColor3 = Color3.fromRGB(24, 24, 29),
+		BackgroundColor3 = T.track,
 		BorderSizePixel = 0,
 	}, chargeRow)
 	new("UICorner", { CornerRadius = UDim.new(0, 10) }, chargeTrack)
@@ -11885,7 +11887,7 @@ end
 	local function paintChargeSwitch(on)
 		chargeKnob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
 		chargeKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
-		chargeTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
+		chargeTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track
 		chargeStroke.Transparency = on and 0.9 or 0.4
 		chargeStroke.Color = on and T.white or T.ghost
 		chargeSub.TextColor3 = on and T.text or T.sub
@@ -11918,7 +11920,7 @@ end
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
-		tw(chargeTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
+		tw(chargeTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 		tw(chargeStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		chargeSub.TextColor3 = on and T.text or T.sub
 		-- state + worker + resume marker + queued payload + settings all flip in one place
@@ -11958,7 +11960,7 @@ end
 		Size = UDim2.fromOffset(38, 20),
 		Position = UDim2.new(1, -8, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
-		BackgroundColor3 = Color3.fromRGB(24, 24, 29),
+		BackgroundColor3 = T.track,
 		BorderSizePixel = 0,
 	}, blastRow)
 	new("UICorner", { CornerRadius = UDim.new(0, 10) }, blastTrack)
@@ -11977,7 +11979,7 @@ end
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 		})
-		tw(blastTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
+		tw(blastTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 		tw(blastStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		tw(blastSub, 0.16, { TextColor3 = on and T.text or T.sub })
 	end
@@ -12060,7 +12062,7 @@ end
 			Size = UDim2.fromOffset(38, 20),
 			Position = UDim2.new(1, -8, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
-			BackgroundColor3 = Color3.fromRGB(24, 24, 29),
+			BackgroundColor3 = T.track,
 			BorderSizePixel = 0,
 		}, row)
 		new("UICorner", { CornerRadius = UDim.new(0, 10) }, track)
@@ -12080,7 +12082,7 @@ end
 				Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 				BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
 			})
-			tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
+			tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 			tw(stroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 			tw(sub, 0.16, { TextColor3 = on and T.text or T.sub })
 		end
@@ -12205,7 +12207,7 @@ end
 			Size = UDim2.fromOffset(46, 20),
 			Position = UDim2.new(1, -8, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
-			BackgroundColor3 = Color3.fromRGB(24, 24, 29),
+			BackgroundColor3 = T.track,
 			BorderSizePixel = 0,
 		}, row)
 		new("UICorner", { CornerRadius = UDim.new(0, 10) }, pill)
@@ -12250,7 +12252,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.33",
+		version = "v20.34",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
