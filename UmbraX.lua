@@ -1694,7 +1694,7 @@ local function makeTabbed(frame, body, tabs)
 	}, frame, "stroke")
 	if body then
 		body.Position = UDim2.new(0, RAILW, 0, 32)
-		body.Size = UDim2.new(1, -RAILW, 1, -36)
+		body.Size = UDim2.new(1, -RAILW, 1, -64)
 	end
 	local btns = {}
 	local accents = {}
@@ -1879,13 +1879,13 @@ local function makeTabbed(frame, body, tabs)
 			tw(rail, 0.22, { Position = UDim2.new(0, -RAILW, 0, 36) })
 			tw(divider, 0.22, { Position = UDim2.new(0, -1, 0, 32) })
 			if body then
-				tw(body, 0.22, { Position = UDim2.new(0, 0, 0, 32), Size = UDim2.new(1, 0, 1, -36) })
+				tw(body, 0.22, { Position = UDim2.new(0, 0, 0, 32), Size = UDim2.new(1, 0, 1, -64) })
 			end
 		else
 			tw(rail, 0.22, { Position = UDim2.new(0, 0, 0, 36) })
 			tw(divider, 0.22, { Position = UDim2.new(0, RAILW - 1, 0, 32) })
 			if body then
-				tw(body, 0.22, { Position = UDim2.new(0, RAILW, 0, 32), Size = UDim2.new(1, -RAILW, 1, -36) })
+				tw(body, 0.22, { Position = UDim2.new(0, RAILW, 0, 32), Size = UDim2.new(1, -RAILW, 1, -64) })
 			end
 		end
 	end
@@ -2039,7 +2039,7 @@ local function makeWindow(cfg)
 	local body = new("Frame", {
 		Name = "Body",
 		Position = UDim2.new(0, 0, 0, 32),
-		Size = UDim2.new(1, 0, 1, -36),
+		Size = UDim2.new(1, 0, 1, -64),
 		BackgroundTransparency = 1,
 		ClipsDescendants = true,
 		ZIndex = 1,
@@ -9374,7 +9374,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.49",
+		version = "v20.50",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12316,7 +12316,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.49",
+		version = "v20.50",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
