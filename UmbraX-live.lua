@@ -1591,13 +1591,13 @@ end
 -- renders ONE icon per button. Fetched into Delta's workspace and shown via getcustomasset - the same proven
 -- path as the splash background. Only the names actually used are fetched, and each is cached by isfile so
 -- the download happens once per device. Any file that fails just leaves that row text-only - never breaks.
-local ICONS_BASE = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/assets/icons/"
+local ICONS_BASE = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/assets/icons3/"
 local ICON_NAMES = { "aura", "bolt", "shield", "orb", "noplayer", "swords", "umbra", "umbra2", "combat", "farm", "troll", "gear" }
 local Icons = {}
 pcall(function()
 	if getcustomasset and game and game.HttpGet then
 		for _, nm in ipairs(ICON_NAMES) do
-			local file = "umbrax_icon3_" .. nm .. ".png"
+			local file = "umbrax_icon4_" .. nm .. ".png"
 			local ok = pcall(function()
 				if not (isfile and isfile(file)) then
 					writefile(file, game:HttpGet(ICONS_BASE .. nm .. ".png"))
@@ -9332,7 +9332,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.36",
+		version = "v20.37",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12267,7 +12267,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.36",
+		version = "v20.37",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
