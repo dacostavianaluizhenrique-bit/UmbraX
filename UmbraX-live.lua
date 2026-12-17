@@ -1676,14 +1676,17 @@ local function makeTabbed(frame, body, tabs)
 		ZIndex = 2,
 	}, frame, "rail")
 	new("UICorner", { CornerRadius = UDim.new(0, 12) }, rail)
-	new("Frame", {
-		Size = UDim2.new(0, 1, 1, 0),
-		Position = UDim2.new(1, -1, 0, 0),
+	-- rail/body divider: a child of the WINDOW (not the rail), so the rail's UICorner can't clip its ends
+	-- and the tab buttons can't break it. Spans handle-bottom to the window bottom = one continuous line.
+	local divider = new("Frame", {
+		Name = "RailDivider",
+		Size = UDim2.new(0, 1, 1, -32),
+		Position = UDim2.new(0, RAILW - 1, 0, 32),
 		BackgroundColor3 = T.stroke,
 		BackgroundTransparency = 0.25,
 		BorderSizePixel = 0,
-		ZIndex = 6,
-	}, rail, "stroke")
+		ZIndex = 4,
+	}, frame, "stroke")
 	if body then
 		body.Position = UDim2.new(0, RAILW, 0, 32)
 		body.Size = UDim2.new(1, -RAILW, 1, -36)
@@ -1868,11 +1871,13 @@ local function makeTabbed(frame, body, tabs)
 		collapsed = on
 		if on then
 			tw(rail, 0.22, { Position = UDim2.new(0, -RAILW, 0, 36) })
+			tw(divider, 0.22, { Position = UDim2.new(0, -1, 0, 32) })
 			if body then
 				tw(body, 0.22, { Position = UDim2.new(0, 0, 0, 32), Size = UDim2.new(1, 0, 1, -36) })
 			end
 		else
 			tw(rail, 0.22, { Position = UDim2.new(0, 0, 0, 36) })
+			tw(divider, 0.22, { Position = UDim2.new(0, RAILW - 1, 0, 32) })
 			if body then
 				tw(body, 0.22, { Position = UDim2.new(0, RAILW, 0, 32), Size = UDim2.new(1, -RAILW, 1, -36) })
 			end
@@ -2129,6 +2134,10 @@ local function makeWindow(cfg)
 			if railF then
 				railF.Visible = false
 			end
+			local divF = win:FindFirstChild("RailDivider")
+			if divF then
+				divF.Visible = false
+			end
 			ballBtn.Visible = true
 			ballArt.Visible = true
 			pcall(function()
@@ -2149,6 +2158,10 @@ local function makeWindow(cfg)
 			local railR = win:FindFirstChild("TabRail")
 			if railR then
 				railR.Visible = true
+			end
+			local divR = win:FindFirstChild("RailDivider")
+			if divR then
+				divR.Visible = true
 			end
 			pcall(function()
 				winCorner.CornerRadius = UDim.new(0, 12)
@@ -9332,7 +9345,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.41",
+		version = "v20.42",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12267,7 +12280,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.41",
+		version = "v20.42",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
