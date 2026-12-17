@@ -92,6 +92,11 @@ local function umbraBuildPayload()
 	local builtAt = math.floor(os.time())
 	return table.concat({
 		"getgenv().__umbraBootAtGen = " .. tostring(builtAt),
+		-- a fresh boot means "run it": clear any stale close intent so an old __umbraClosedAt (e.g. a
+		-- world-change that did NOT wipe getgenv) can never falsely print "hop after close skipped". Only a
+		-- close payload queued AFTER this (a real X close) re-stamps __umbraClosedAt and blocks the reload.
+		"getgenv().__umbraClosedAt = nil",
+		"getgenv().__umbraClosed = nil",
 		"getgenv().__umbraAutoTrainWanted = " .. b(f.autoTrainOn),
 		"getgenv().__umbraAutoChargeWanted = " .. b(f.rechargeOn),
 		"getgenv().__umbraAutoZenkaiWanted = " .. b(f.autoZenkaiOn),
@@ -1167,21 +1172,20 @@ local function attachDrag(win, surface)
 	local activeInput = nil
 	local lastPos = Vector2.new(0, 0)
 
-	-- Bounds are ALWAYS enforced, including when the window is bigger than the screen - on a phone
-	-- in portrait the old code skipped the clamp entirely in that case, which is how the panel got
-	-- thrown off-screen with no way back.
+	-- Unlimited drag: the panel can be moved anywhere. The ONLY guard is a rescue - if it gets thrown WAY
+	-- off-screen (more than a full window beyond any edge) it snaps back to centre, so it can never be lost.
 	local function clampToScreen()
 		local cam = workspace.CurrentCamera
 		if not cam then
 			return
 		end
-		local vp, sz, abs = cam.ViewportSize * 1.2, win.AbsoluteSize, win.AbsolutePosition
-		local hiX = math.max(0, vp.X - sz.X)
-		local hiY = math.max(0, vp.Y - sz.Y) + 100
-		local nx = math.max(0, math.min(abs.X, hiX))
-		local ny = math.max(0, math.min(abs.Y, hiY))
-		if nx ~= abs.X or ny ~= abs.Y then
-			win.Position = win.Position + UDim2.fromOffset(nx - abs.X, ny - abs.Y)
+		local vp, sz, abs = cam.ViewportSize, win.AbsoluteSize, win.AbsolutePosition
+		local offRight = abs.X - vp.X
+		local offBottom = abs.Y - vp.Y
+		local offLeft = -abs.X - sz.X
+		local offTop = -abs.Y - sz.Y
+		if offRight > sz.X or offBottom > sz.Y or offLeft > sz.X or offTop > sz.Y then
+			win.Position = UDim2.new(0.5, 0, 0.5, 0)
 		end
 	end
 
@@ -1627,6 +1631,7 @@ local function addRowIcon(row, name)
 		Position = UDim2.new(0, 8, 0, 7),
 		BackgroundTransparency = 1,
 		Image = asset,
+		ImageColor3 = Color3.fromRGB(255, 255, 255),
 		ScaleType = Enum.ScaleType.Fit,
 	}, row)
 end
@@ -1802,6 +1807,7 @@ local function makeTabbed(frame, body, tabs)
 			AnchorPoint = Vector2.new(0, 0.5),
 			BackgroundTransparency = 1,
 			Image = Icons[t.icon] or "",
+			ImageColor3 = Color3.fromRGB(255, 255, 255),
 			ScaleType = Enum.ScaleType.Fit,
 			ZIndex = 4,
 		}, b)
@@ -9346,7 +9352,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.45",
+		version = "v20.46",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10748,45 +10754,52 @@ function Fight.trainingFormGate()
 		local am = sf and sf:FindFirstChild("ActiveMode")
 		active = am and am.Value or nil
 	end)
-	if active == best then
-		Fight.atFormEquipped = best
-		return true, best
-	end
-	-- re-request at most every 4 s. Equip ONLY if the wanted mode is not already the equipped one -
-	-- re-equipping an already-equipped mode toggles it off then on, which is the delay he saw. If it is
-	-- already equipped we just tap B to activate.
-	local now = os.clock()
-	if not Fight.atFormAt or now - Fight.atFormAt >= 4 then
-		Fight.atFormAt = now
-		local needEquip = Fight.atFormEquipped ~= best
-		Fight.atFormEquipped = best
-		task.spawn(function()
-			if needEquip then
-				pcall(function()
-					require(game:GetService("ReplicatedStorage").Modules.Library.Network):InvokeServer("Equip", best)
-				end)
-				task.wait(0.5)
-			end
-			local f, s = Fight.dispatcher()
-			local key = Fight.controlKey("Transform")
-			if f and key ~= nil then
+	-- transform = tap the game's Transform key (B) through the dispatcher
+	local function tapTransform()
+		local f, s = Fight.dispatcher()
+		local key = Fight.controlKey("Transform")
+		if f and key ~= nil then
+			pcall(function()
+				f(s, nil, false, {
+					KeyCode = key,
+					IsMobile = true,
+					UserInputState = Enum.UserInputState.Begin,
+				})
+			end)
+			task.delay(0.06, function()
 				pcall(function()
 					f(s, nil, false, {
 						KeyCode = key,
 						IsMobile = true,
-						UserInputState = Enum.UserInputState.Begin,
+						UserInputState = Enum.UserInputState.End,
 					})
 				end)
-				task.delay(0.06, function()
-					pcall(function()
-						f(s, nil, false, {
-							KeyCode = key,
-							IsMobile = true,
-							UserInputState = Enum.UserInputState.End,
-						})
-					end)
-				end)
-			end
+			end)
+		end
+	end
+	-- ALREADY SELECTED: just transform (tap B). Never equip/unequip here.
+	if active == best then
+		Fight.atFormEquipped = best
+		local now = os.clock()
+		if not Fight.atFormAt or now - Fight.atFormAt >= 4 then
+			Fight.atFormAt = now
+			task.spawn(tapTransform)
+		end
+		return true, best
+	end
+	-- NOT SELECTED: equip the target (DBR's Equip swaps the active mode = unselect current + equip best),
+	-- then transform. Throttled to every 4 s so we never re-equip an already-equipped mode (that toggle-off
+	-- delay). When the toggle is OFF we returned above and never reach any Equip.
+	local now = os.clock()
+	if not Fight.atFormAt or now - Fight.atFormAt >= 4 then
+		Fight.atFormAt = now
+		Fight.atFormEquipped = best
+		task.spawn(function()
+			pcall(function()
+				require(game:GetService("ReplicatedStorage").Modules.Library.Network):InvokeServer("Equip", best)
+			end)
+			task.wait(0.5)
+			tapTransform()
 		end)
 	end
 	return false, best
@@ -12281,7 +12294,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.45",
+		version = "v20.46",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
