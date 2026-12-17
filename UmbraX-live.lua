@@ -8500,14 +8500,26 @@ function UmbraLoad()
 	if nums.avoid == "true" then
 		Dodge.avoidEnabled = true
 	end
+	if nums.charge ~= nil then
+		Fight.chargeSaved = (nums.charge == "true")
+	end
 	if nums.charge == "true" then
 		Fight.rechargeOn = true
+	end
+	if nums.blast ~= nil then
+		Fight.blastSaved = (nums.blast == "true")
 	end
 	if nums.blast == "true" then
 		Fight.blastOn = true
 	end
+	if nums.autotrain ~= nil then
+		Fight.autoTrainSaved = (nums.autotrain == "true")
+	end
 	if nums.autotrain == "true" then
 		Fight.autoTrainOn = true
+	end
+	if nums.autozenkai ~= nil then
+		Fight.zenkaiSaved = (nums.autozenkai == "true")
 	end
 	if nums.autozenkai == "true" then
 		Fight.autoZenkaiOn = true
@@ -8602,6 +8614,16 @@ pcall(UmbraLoad)
 -- We do NOT delete the marker here - only after the worker is confirmed running (build-end), so a crash
 -- mid-load can't lose the resume.
 pcall(function()
+	-- The SAVED settings file is the user's last explicit choice and survives the hop on disk. If it says
+	-- OFF, that is FINAL - it outranks any stale resume marker or in-flight payload that autoTrainWork
+	-- armed right before a world-hop. This is what makes "turn off" actually stick across hops.
+	if Fight.autoTrainSaved == false then
+		Fight.autoTrainOn = false
+		UmbraClearResume()
+		Fight.bootPersist = "false (saved off)"
+		print("[AT] resume: saved OFF -> staying off, marker cleared")
+		return
+	end
 	-- The newest queued payload carries the user's LAST intent as getgenv.__umbraAutoTrainWanted. If it is
 	-- explicitly FALSE, that OVERRIDES any stale disk marker (the marker can be left armed by an in-flight
 	-- world-hop that fired before the toggle went off). Only when the signal is not an explicit OFF do we
@@ -8628,6 +8650,12 @@ end)
 -- getgenv payload flag is only a same-VM backup). Cleared at build-end once the ac worker is running.
 pcall(function()
 	local resumed = false
+	if Fight.chargeSaved == false then
+		Fight.rechargeOn = false
+		UmbraClearResume(UMBRA_RESUME_CHARGE)
+		Fight.bootChargePersist = "false (saved off)"
+		return
+	end
 	if UmbraReadResume(UMBRA_RESUME_CHARGE) then
 		Fight.rechargeOn = true
 		resumed = true
@@ -8647,6 +8675,12 @@ end)
 -- the transient marker + payload flag make it survive even if the settings write lagged behind the hop.
 pcall(function()
 	local resumed = false
+	if Fight.zenkaiSaved == false then
+		Fight.autoZenkaiOn = false
+		UmbraClearResume(UMBRA_RESUME_ZENKAI)
+		Fight.bootZenkaiPersist = "false (saved off)"
+		return
+	end
 	if UmbraReadResume(UMBRA_RESUME_ZENKAI) then
 		Fight.autoZenkaiOn = true
 		resumed = true
@@ -8670,7 +8704,7 @@ pcall(function()
 	if not (okG and type(g) == "table") then
 		return
 	end
-	if g.__umbraBlastWanted == true then
+	if g.__umbraBlastWanted == true and Fight.blastSaved ~= false then
 		Fight.blastOn = true
 	end
 	if g.__umbraPartyWanted == true then
@@ -8710,7 +8744,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.11",
+		version = "v20.12",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11285,9 +11319,7 @@ end
 	end)
 	onTap(chargeClick, function()
 		local on = not (Fight.rechargeOn and true or false)
-		-- state + worker + resume marker + queued payload + settings all flip in one place, so the
-		-- autoload logic can never disagree with what the switch shows
-		pcall(Fight.setAutoCharge, on)
+		-- paint FIRST so the knob always answers the tap, before the worker call
 		tw(chargeKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
@@ -11295,6 +11327,8 @@ end
 		tw(chargeTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29) })
 		tw(chargeStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
 		chargeSub.TextColor3 = on and T.text or T.sub
+		-- state + worker + resume marker + queued payload + settings all flip in one place
+		pcall(Fight.setAutoCharge, on)
 		pcall(Fight.paint)
 	end)
 
@@ -11631,7 +11665,7 @@ end
 		Size = UDim2.new(1, 0, 0, 16),
 		BackgroundTransparency = 1,
 		Font = FONT,
-		Text = "UmbraX v20.11",
+		Text = "UmbraX v20.12",
 		TextSize = 10,
 		TextColor3 = T.ghost,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -11639,7 +11673,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.11",
+		version = "v20.12",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
