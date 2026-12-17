@@ -9345,7 +9345,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.42",
+		version = "v20.43",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12280,7 +12280,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.42",
+		version = "v20.43",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
