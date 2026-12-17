@@ -701,6 +701,7 @@ local FONT_BOLD = Enum.Font.GothamBold
 -- panel, panelHi, tabActive, stroke, button, accent, gradTop, gradBot, ghost, bg.
 UMBRA_THEME = {
 	current = 1,
+	reg = {}, -- {obj, role} pairs pushed by new() at creation, so a theme change recolors them directly
 	window = nil, -- main panel ScreenGui, set by the build
 	themes = {
 		{ name = "Umbra Purple", c = {
@@ -767,23 +768,34 @@ function UMBRA_THEME.set(idx)
 		T.bg = umbraRGB(c[13])
 		T.black = umbraRGB(c[13])
 	end)
-	-- repaint the live window: DETERMINISTIC by role attribute (tags set at creation), with the value-match
-	-- as a fallback for anything untagged. A tagged element is forced to its role's live color, so the row
-	-- cards / buttons can no longer be missed the way the pure value-match missed them.
-	if UMBRA_THEME.window then
-		pcall(function()
-			for _, d in ipairs(UMBRA_THEME.window:GetDescendants()) do
-				local role = d:GetAttribute("theme")
-				if role then
-					local col = T[role]
-					if col then
-						if d:IsA("UIStroke") then
-							d.Color = col
+	-- repaint: (1) the creation registry, forced by ROLE (deterministic, no GetDescendants ordering, and a
+	-- per-element pcall so one odd child can never abort the rest), then (2) a value-match pass over the
+	-- window for anything untagged (the switch tracks, gradients). The old single-pcall walk aborted mid
+	-- loop, which is why the window/rail painted but the deeper row cards never did.
+	if UMBRA_THEME.reg then
+		for _, e in ipairs(UMBRA_THEME.reg) do
+			local obj = e[1]
+			local col = T[e[2]]
+			if obj and col then
+				pcall(function()
+					if obj.Parent then
+						if obj:IsA("UIStroke") then
+							obj.Color = col
 						else
-							d.BackgroundColor3 = col
+							obj.BackgroundColor3 = col
 						end
 					end
-				elseif d:IsA("GuiObject") then
+				end)
+			end
+		end
+	end
+	if UMBRA_THEME.window then
+		for _, d in ipairs(UMBRA_THEME.window:GetDescendants()) do
+			pcall(function()
+				if d:GetAttribute("theme") then
+					return
+				end
+				if d:IsA("GuiObject") then
 					local m = map[umbraKey(d.BackgroundColor3)]
 					if m then d.BackgroundColor3 = m end
 				elseif d:IsA("UIStroke") then
@@ -802,8 +814,8 @@ function UMBRA_THEME.set(idx)
 						end
 					end
 				end
-			end
-		end)
+			end)
+		end
 	end
 	-- deterministic re-skin of the tab rail + the title wordmark gradient
 	if UMBRA_THEME.titleGrad then
@@ -864,6 +876,9 @@ local function new(class, props, parent, themeRole)
 		pcall(function()
 			obj:SetAttribute("theme", themeRole)
 		end)
+		if UMBRA_THEME and UMBRA_THEME.reg then
+			UMBRA_THEME.reg[#UMBRA_THEME.reg + 1] = { obj, themeRole }
+		end
 	end
 	return obj
 end
@@ -9317,7 +9332,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.34",
+		version = "v20.35",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12252,7 +12267,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.34",
+		version = "v20.35",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
