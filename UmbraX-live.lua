@@ -62,9 +62,10 @@ do
 	g.__umbraBuilding = true
 	g.__umbraBootAt = now
 	g.__umbraBootPlace = game.PlaceId
-	-- a fresh boot means the user wants the tool running again: clear any "closed" cancel flag left
-	-- in this VM by a previous panel close, so hop-to-hop autoload works normally again
+	-- a fresh boot means the user wants the tool running again: clear any "closed" cancel flag/epoch left
+	-- in this VM by a previous panel close (or a stray re-exec), so hop-to-hop autoload works normally again
 	g.__umbraClosed = nil
+	g.__umbraClosedAt = nil
 end
 local UMBRA_RAW = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraX-live.lua"
 -- transient resume markers, one self-destructing flat file per feature: armed ONLY when a hop is
@@ -705,17 +706,17 @@ UMBRA_THEME = {
 			{14,14,17},{17,17,21},{9,9,12},{17,17,20},{25,25,30},{25,25,32},{40,40,46},{28,28,33},
 			{126,104,255},{139,123,255},{91,200,255},{72,72,80},{10,10,12} } },
 		{ name = "Crimson", c = {
-			{28,14,18},{34,16,21},{24,11,14},{32,16,20},{48,22,28},{84,24,40},{96,42,52},{66,24,34},
-			{242,74,96},{255,112,126},{255,66,124},{126,54,68},{22,11,14} } },
+			{44,16,24},{54,20,30},{40,14,22},{50,18,28},{74,26,40},{128,32,58},{150,60,84},{96,28,46},
+			{244,80,104},{255,120,134},{255,70,128},{170,90,110},{30,11,16} } },
 		{ name = "Cyan", c = {
-			{13,21,29},{16,26,36},{11,19,28},{15,25,35},{22,38,54},{24,72,102},{42,80,110},{28,54,78},
-			{74,204,255},{126,232,255},{70,152,255},{56,98,132},{11,19,28} } },
+			{16,28,40},{20,36,52},{14,26,40},{18,34,50},{26,50,74},{30,86,128},{52,110,150},{34,66,98},
+			{84,214,255},{136,236,255},{84,164,255},{70,120,160},{12,24,38} } },
 		{ name = "Emerald", c = {
-			{13,23,19},{16,27,23},{11,21,17},{15,27,22},{24,44,35},{26,82,58},{46,92,70},{30,62,48},
-			{74,232,152},{132,255,182},{70,255,206},{58,110,88},{11,21,17} } },
+			{16,34,28},{20,40,32},{14,30,24},{18,38,30},{26,58,44},{30,104,72},{52,120,92},{34,74,56},
+			{84,236,156},{142,255,192},{84,255,214},{72,128,104},{12,28,22} } },
 		{ name = "Solar", c = {
-			{28,22,12},{34,26,15},{24,18,10},{32,25,15},{50,38,22},{92,64,26},{108,82,44},{72,52,24},
-			{255,182,72},{255,212,124},{255,150,60},{128,98,54},{22,17,9} } },
+			{40,30,14},{50,38,18},{36,28,13},{46,34,17},{70,52,26},{128,86,34},{150,110,54},{96,66,28},
+			{255,186,78},{255,216,128},{255,156,66},{170,130,68},{28,22,11} } },
 	},
 }
 function UMBRA_THEME.nameOf(idx)
@@ -1138,7 +1139,7 @@ local function attachDrag(win, surface)
 		if not cam then
 			return
 		end
-		local vp, sz, abs = cam.ViewportSize, win.AbsoluteSize, win.AbsolutePosition
+		local vp, sz, abs = cam.ViewportSize * 1.2, win.AbsoluteSize, win.AbsolutePosition
 		local hiX = math.max(0, vp.X - sz.X)
 		local hiY = math.max(0, vp.Y - sz.Y)
 		local nx = math.max(0, math.min(abs.X, hiX))
@@ -2036,6 +2037,9 @@ local function makeWindow(cfg)
 	local BALL = 54
 	local ballToken = 0
 	local homePos = win.Position
+	-- where the user last LEFT the ball. First minimize uses the fixed centre-left dock; after that we
+	-- honour his spot (captured whenever he expands the ball), so re-minimizing never yanks it away.
+	local ballPos = nil
 	local ballBtn = new("TextButton", {
 		Name = "BallTap",
 		Size = UDim2.new(1, 0, 1, 0),
@@ -2093,9 +2097,11 @@ local function makeWindow(cfg)
 			end)
 			tw(win, 0.28, {
 				Size = UDim2.fromOffset(BALL, BALL),
-				Position = UDim2.new(0, 14 + BALL / 2, 0.5, 0),
+				Position = ballPos or UDim2.new(0, 14 + BALL / 2, 0.5, 0),
 			}, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
 		else
+			-- remember where he parked the ball so the next minimize restores THIS spot, not the default
+			ballPos = win.Position
 			ballBtn.Visible = false
 			ballArt.Visible = false
 			handle.Visible = true
@@ -9285,7 +9291,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.30",
+		version = "v20.31",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9353,7 +9359,7 @@ local buildOk, buildErr = pcall(function()
 
 	local track = new("Frame", {
 		Size = UDim2.fromOffset(38, 20),
-		Position = UDim2.new(1, -12, 0.5, 0),
+		Position = UDim2.new(1, -8, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundColor3 = Color3.fromRGB(24, 24, 29),
 		BorderSizePixel = 0,
@@ -11833,7 +11839,7 @@ end
 	addRowIcon(chargeRow, "orb")
 	local chargeTrack = new("Frame", {
 		Size = UDim2.fromOffset(38, 20),
-		Position = UDim2.new(1, -12, 0.5, 0),
+		Position = UDim2.new(1, -8, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundColor3 = Color3.fromRGB(24, 24, 29),
 		BorderSizePixel = 0,
@@ -11926,7 +11932,7 @@ end
 	addRowIcon(blastRow, "bolt")
 	local blastTrack = new("Frame", {
 		Size = UDim2.fromOffset(38, 20),
-		Position = UDim2.new(1, -12, 0.5, 0),
+		Position = UDim2.new(1, -8, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundColor3 = Color3.fromRGB(24, 24, 29),
 		BorderSizePixel = 0,
@@ -12028,7 +12034,7 @@ end
 		end
 		local track = new("Frame", {
 			Size = UDim2.fromOffset(38, 20),
-			Position = UDim2.new(1, -12, 0.5, 0),
+			Position = UDim2.new(1, -8, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
 			BackgroundColor3 = Color3.fromRGB(24, 24, 29),
 			BorderSizePixel = 0,
@@ -12173,7 +12179,7 @@ end
 		pcall(function() sub.TextTruncate = Enum.TextTruncate.AtEnd end)
 		local pill = new("Frame", {
 			Size = UDim2.fromOffset(46, 20),
-			Position = UDim2.new(1, -12, 0.5, 0),
+			Position = UDim2.new(1, -8, 0.5, 0),
 			AnchorPoint = Vector2.new(1, 0.5),
 			BackgroundColor3 = Color3.fromRGB(24, 24, 29),
 			BorderSizePixel = 0,
@@ -12220,7 +12226,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.30",
+		version = "v20.31",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -12248,19 +12254,24 @@ end
 			Fight.rechargeOn = false
 			-- bump the token so the charge worker coroutine exits instead of idling on forever
 			Fight.acToken = (Fight.acToken or 0) + 1
-			-- AUTOLOAD OFF: stop re-arming on teleports, drop resume markers, and neutralize the
-			-- already-queued payload so the next hop comes up with nothing running
-			KeepInfYield = false
+			-- always drop the old teleport-rearm connection so a re-exec can't leave a stale one double-queuing
 			pcall(function()
 				if UMBRA_REJOIN_CONN then
 					UMBRA_REJOIN_CONN:Disconnect()
 					UMBRA_REJOIN_CONN = nil
 				end
 			end)
-			pcall(UmbraClearResume)
-			pcall(UmbraClearResume, UMBRA_RESUME_CHARGE)
-			pcall(UmbraClearResume, UMBRA_RESUME_ZENKAI)
-			pcall(UmbraQueueClose)
+			-- AUTOLOAD OFF belongs ONLY to a genuine close. A re-exec runs destroy() with no opts (purgePrevious);
+			-- if it stamped __umbraClosedAt + queued a cancel payload here, the NEXT hop's loader would see
+			-- "close >= boot" and print "hop after close skipped" WITHOUT the user ever closing -> GUI stops
+			-- autoloading. So re-arms, marker clears and UmbraQueueClose are all gated on o.closed.
+			if o and o.closed then
+				KeepInfYield = false
+				pcall(UmbraClearResume)
+				pcall(UmbraClearResume, UMBRA_RESUME_CHARGE)
+				pcall(UmbraClearResume, UMBRA_RESUME_ZENKAI)
+				pcall(UmbraQueueClose)
+			end
 			pcall(function()
 				Fight.stopCharge("destroyed")
 			end)
@@ -12379,7 +12390,7 @@ end
 	}, settingsRow)
 	local themeBtn = new("TextButton", {
 		Size = UDim2.new(0, 150, 0, 30),
-		Position = UDim2.new(1, -12, 0.5, 0),
+		Position = UDim2.new(1, -8, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundColor3 = T.button,
 		BorderSizePixel = 0,
@@ -12393,12 +12404,13 @@ end
 	new("UICorner", { CornerRadius = UDim.new(0, 8) }, themeBtn)
 	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.25 }, themeBtn)
 	hover(themeBtn, { BackgroundColor3 = T.panelHi }, { BackgroundColor3 = T.button })
-	-- dropdown: wide + X-CENTRED over the body (not stuck to the right), opens with a top-to-bottom reveal
-	-- (height tweens 0 -> full under ClipsDescendants + fade) and closes the reverse way. Each row is
-	-- previewed in ITS OWN preset palette so you can see the skin before picking.
+	-- dropdown: compact, X-CENTRED over the body, opens BELOW the opener (never covers it), and SCROLLS.
+	-- Reveals top-to-bottom (height tweens 0 -> MENU_H) and closes the reverse. Each row shows its accent
+	-- swatch; the current preset gets an accent border + dot and a tinted fill.
 	local themeOpen = false
-	local MENU_W = 300
-	local MENU_H = 8 + #UMBRA_THEME.themes * 46 + (#UMBRA_THEME.themes - 1) * 6 + 8
+	local MENU_W = 250
+	local ROW_H = 40
+	local MENU_H = 8 + 4 * ROW_H + 3 * 6 + 8
 	local function refreshThemeBtn()
 		themeBtn.Text = UMBRA_THEME.nameOf(UMBRA_THEME.current) .. (themeOpen and "    ^" or "    v")
 	end
@@ -12428,15 +12440,20 @@ end
 		end
 		themeOpen = true
 		refreshThemeBtn()
-		local m = new("Frame", {
+		local m = new("ScrollingFrame", {
 			Size = UDim2.fromOffset(MENU_W, 0),
-			Position = UDim2.new(0.5, 49, 0, 52),
+			Position = UDim2.new(0.5, 49, 0, 104),
 			AnchorPoint = Vector2.new(0.5, 0),
 			BackgroundColor3 = T.chrome,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Active = true,
 			ClipsDescendants = true,
+			ScrollBarThickness = 3,
+			ScrollBarImageColor3 = T.ghost,
+			CanvasSize = UDim2.new(),
+			AutomaticCanvasSize = Enum.AutomaticSize.Y,
+			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ZIndex = 60,
 		}, win.win)
 		themeMenu = m
@@ -12446,65 +12463,51 @@ end
 		new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, m)
 		for i, th in ipairs(UMBRA_THEME.themes) do
 			local cur = (i == UMBRA_THEME.current)
-			local sfc, acc, tabA = th.c[1], th.c[9], th.c[6]
+			local acc = th.c[9]
 			local item = new("TextButton", {
-				Size = UDim2.new(1, 0, 0, 46),
-				BackgroundColor3 = Color3.fromRGB(sfc[1], sfc[2], sfc[3]),
+				Size = UDim2.new(1, 0, 0, ROW_H),
+				BackgroundColor3 = cur and Color3.fromRGB(th.c[6][1], th.c[6][2], th.c[6][3]) or T.button,
 				BorderSizePixel = 0,
 				Text = "",
 				AutoButtonColor = false,
 				LayoutOrder = i,
 				ZIndex = 61,
 			}, m)
-			new("UICorner", { CornerRadius = UDim.new(0, 10) }, item)
-			new("UIStroke", { Color = Color3.fromRGB(acc[1], acc[2], acc[3]), Thickness = cur and 2 or 1, Transparency = cur and 0.1 or 0.55 }, item)
+			new("UICorner", { CornerRadius = UDim.new(0, 8) }, item)
+			new("UIStroke", { Color = Color3.fromRGB(acc[1], acc[2], acc[3]), Thickness = cur and 2 or 1, Transparency = cur and 0.05 or 0.6 }, item)
 			new("Frame", {
-				Size = UDim2.fromOffset(24, 24),
+				Size = UDim2.fromOffset(22, 22),
 				Position = UDim2.new(0, 12, 0.5, 0),
 				AnchorPoint = Vector2.new(0, 0.5),
 				BackgroundColor3 = Color3.fromRGB(acc[1], acc[2], acc[3]),
 				BorderSizePixel = 0,
 				ZIndex = 62,
 			}, item)
-			new("Frame", {
-				Size = UDim2.fromOffset(10, 24),
-				Position = UDim2.new(0, 40, 0.5, 0),
-				AnchorPoint = Vector2.new(0, 0.5),
-				BackgroundColor3 = Color3.fromRGB(tabA[1], tabA[2], tabA[3]),
-				BorderSizePixel = 0,
-				ZIndex = 62,
-			}, item)
 			new("TextLabel", {
-				Size = UDim2.new(1, -110, 1, 0),
-				Position = UDim2.new(0, 60, 0, 0),
+				Size = UDim2.new(1, -76, 1, 0),
+				Position = UDim2.new(0, 44, 0, 0),
 				BackgroundTransparency = 1,
 				Font = FONT_MED,
 				Text = th.name,
-				TextSize = 15,
+				TextSize = 14,
 				TextColor3 = T.text,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				ZIndex = 62,
 			}, item)
 			if cur then
-				local onTag = new("TextLabel", {
-					Size = UDim2.fromOffset(40, 20),
-					Position = UDim2.new(1, -50, 0.5, 0),
+				new("Frame", {
+					Size = UDim2.fromOffset(8, 8),
+					Position = UDim2.new(1, -18, 0.5, 0),
 					AnchorPoint = Vector2.new(0, 0.5),
 					BackgroundColor3 = Color3.fromRGB(acc[1], acc[2], acc[3]),
 					BorderSizePixel = 0,
-					Font = FONT_BOLD,
-					Text = "ON",
-					TextSize = 11,
-					TextColor3 = T.text,
 					ZIndex = 62,
 				}, item)
-				new("UICorner", { CornerRadius = UDim.new(0, 6) }, onTag)
 			end
-			hover(item, { BackgroundColor3 = Color3.fromRGB(tabA[1], tabA[2], tabA[3]) }, { BackgroundColor3 = Color3.fromRGB(sfc[1], sfc[2], sfc[3]) })
+			hover(item, { BackgroundColor3 = Color3.fromRGB(th.c[5][1], th.c[5][2], th.c[5][3]) }, { BackgroundColor3 = cur and Color3.fromRGB(th.c[6][1], th.c[6][2], th.c[6][3]) or T.button })
 			onTap(item, function()
 				UMBRA_THEME.set(i)
 				closeThemeMenu()
-				refreshThemeBtn()
 			end, nil, true)
 		end
 		task.defer(function()
@@ -12528,7 +12531,7 @@ end
 	if Fight.themeIdx and Fight.themeIdx > 1 then
 		pcall(function()
 			UMBRA_THEME.set(Fight.themeIdx)
-			themeBtn.Text = UMBRA_THEME.nameOf(Fight.themeIdx) .. "  v"
+			refreshThemeBtn()
 		end)
 	end
 	genv.UmbraX = api
