@@ -1417,7 +1417,7 @@ local Icons = {}
 pcall(function()
 	if getcustomasset and game and game.HttpGet then
 		for _, nm in ipairs(ICON_NAMES) do
-			local file = "umbrax_icon_" .. nm .. ".png"
+			local file = "umbrax_icon2_" .. nm .. ".png"
 			local ok = pcall(function()
 				if not (isfile and isfile(file)) then
 					writefile(file, game:HttpGet(ICONS_BASE .. nm .. ".png"))
@@ -1495,6 +1495,7 @@ local function makeTabbed(frame, body, tabs)
 		ClipsDescendants = true,
 		ZIndex = 2,
 	}, frame)
+	new("UICorner", { CornerRadius = UDim.new(0, 12) }, rail)
 	new("Frame", {
 		Size = UDim2.new(0, 1, 1, 0),
 		Position = UDim2.new(1, -1, 0, 0),
@@ -1843,6 +1844,10 @@ local function makeWindow(cfg)
 			homePos = win.Position
 			body.Visible = false
 			handle.Visible = false
+			local railF = win:FindFirstChild("TabRail")
+			if railF then
+				railF.Visible = false
+			end
 			ballBtn.Visible = true
 			ballArt.Visible = true
 			pcall(function()
@@ -1858,6 +1863,10 @@ local function makeWindow(cfg)
 			ballBtn.Visible = false
 			ballArt.Visible = false
 			handle.Visible = true
+			local railR = win:FindFirstChild("TabRail")
+			if railR then
+				railR.Visible = true
+			end
 			pcall(function()
 				winCorner.CornerRadius = UDim.new(0, 12)
 				win.BackgroundColor3 = Color3.fromRGB(14, 14, 17)
@@ -8941,8 +8950,8 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.18",
-		size = Vector2.new(440, 300),
+		version = "v20.19",
+		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
 		onClose = function()
@@ -11645,19 +11654,7 @@ end
 		end
 		pcall(UmbraSave)
 	end)
-	-- TRAINING section -----------------------------------------------------
-	local trainSec = new("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 14),
-		Position = UDim2.new(0, 2, 0, 2),
-		BackgroundTransparency = 1,
-		Font = FONT_BOLD,
-		Text = "TRAINING",
-		TextSize = 10,
-		TextColor3 = T.sub,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		LayoutOrder = 6,
-	}, list)
-	tabs.tag(trainSec, "farm")
+	-- TRAINING section label removed (the Farm tab is the section now)
 
 	-- generic switch-row builder for the new training toggles
 	local function addSwitchRow(order, title, subText, getOn, onToggle, iconName, tab)
@@ -11882,20 +11879,10 @@ end
 		ZIndex = 0,
 	}, gui)
 
-	-- footer: clean version label only (no boot/status log)
-	new("TextLabel", {
-		Size = UDim2.new(1, 0, 0, 16),
-		BackgroundTransparency = 1,
-		Font = FONT,
-		Text = "UmbraX v20.18",
-		TextSize = 10,
-		TextColor3 = T.ghost,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		LayoutOrder = 30,
-	}, list)
+	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.18",
+		version = "v20.19",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
