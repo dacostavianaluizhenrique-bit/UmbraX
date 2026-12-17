@@ -40,12 +40,27 @@ local TeleportCheck = false
 local queueteleport_func = queueteleport or queue_on_teleport
 	or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 	or (codex and codex.queue_on_teleport) or (delta and delta.queue_on_teleport)
--- boot bookkeeping only: a re-exec (manual OR queue_on_teleport) must ALWAYS rebuild, because
--- purgePrevious() tears the old instance's GUI + loops down first. Aborting a same-world boot was
--- the bug that refused manual execution ("duplicate boot ... aborting") instead of replacing it.
+-- boot bookkeeping + SINGLE-INSTANCE BURST GUARD. queue_on_teleport is CUMULATIVE: every toggle re-queues
+-- a payload, so dozens/hundreds of identical payloads pile up and ALL fire in one landing VM. The bottom
+-- dedupe watchdog only culls AFTER each copy has beeped, waited on load, and built its GUI - those
+-- concurrent heavy boots spike memory and CRASH the game. So claim the slot HERE, synchronously, before
+-- any heavy work: while an instance is building (or built <2s ago) in this VM, every extra boot in the
+-- same burst returns instantly and silently. A genuine manual re-exec is seconds later and is still
+-- handled by the bottom watchdog (bumps __umbraSeq -> older instance quits), so this never blocks replace.
 do
 	local g = (type(getgenv) == "function") and getgenv() or _G
-	g.__umbraBootAt = os.clock()
+	local now = os.clock()
+	local claimAge = now - (g.__umbraClaimAt or -999)
+	-- 30s = stale-claim safety valve so an instance that errored mid-boot can never wedge re-execs forever
+	if g.__umbraBuilding == true and claimAge <= 30 then
+		return
+	end
+	if g.__umbraSeq ~= nil and claimAge < 2 then
+		return
+	end
+	g.__umbraClaimAt = now
+	g.__umbraBuilding = true
+	g.__umbraBootAt = now
 	g.__umbraBootPlace = game.PlaceId
 	-- a fresh boot means the user wants the tool running again: clear any "closed" cancel flag left
 	-- in this VM by a previous panel close, so hop-to-hop autoload works normally again
@@ -88,7 +103,6 @@ local function umbraBuildPayload()
 		"  getgenv().__umbraLoadPending = true",
 		"  local dl = (task and task.delay) or spawn or task.spawn",
 		"  dl(0.4, function()",
-		"    getgenv().__umbraLoadPending = nil",
 		"    local c, b2 = getgenv().__umbraClosedAt, getgenv().__umbraBootAtGen",
 		"    if not (c and b2 and c >= b2) then",
 		"      pcall(function() loadstring(game:HttpGet('" .. UMBRA_RAW .. "', false))() end)",
@@ -9079,7 +9093,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.24",
+		version = "v20.25",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12011,7 +12025,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.24",
+		version = "v20.25",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -12225,6 +12239,8 @@ end
 		end
 	end)
 end)
+-- release the burst claim whether the build succeeded or threw, so a later genuine re-exec can take over.
+genv.__umbraBuilding = false
 
 showBuildError = function(text)
 	pcall(function()
