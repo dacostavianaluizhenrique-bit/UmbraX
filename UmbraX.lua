@@ -9352,7 +9352,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.47",
+		version = "v20.48",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9431,7 +9431,7 @@ local buildOk, buildErr = pcall(function()
 		Size = UDim2.fromOffset(14, 14),
 		Position = UDim2.new(0, 3, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
-		BackgroundColor3 = Color3.fromRGB(110, 110, 120),
+		BackgroundColor3 = T.text,
 		BorderSizePixel = 0,
 	}, track)
 	new("UICorner", { CornerRadius = UDim.new(0, 7) }, knob)
@@ -9464,7 +9464,7 @@ local buildOk, buildErr = pcall(function()
 		end
 		tw(knob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
-			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
+			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or T.text,
 		})
 		tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 		tw(trackStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
@@ -9489,7 +9489,7 @@ local buildOk, buildErr = pcall(function()
 	UMBRA_SYNC[#UMBRA_SYNC + 1] = function()
 		local on = toggleState.on and true or false
 		knob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-		knob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
+		knob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or T.text
 		track.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track
 		trackStroke.Transparency = on and 0.9 or 0.4
 		toggleSub.Text = on and "On: dodges attacks" or "Off"
@@ -9540,7 +9540,7 @@ local buildOk, buildErr = pcall(function()
 		Size = UDim2.fromOffset(14, 14),
 		Position = UDim2.new(0, 3, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
-		BackgroundColor3 = Color3.fromRGB(110, 110, 120),
+		BackgroundColor3 = T.text,
 		BorderSizePixel = 0,
 	}, avoidTrack)
 	new("UICorner", { CornerRadius = UDim.new(0, 7) }, avoidKnob)
@@ -9558,7 +9558,7 @@ local buildOk, buildErr = pcall(function()
 		Fight.wantAvoid = on
 		tw(avoidKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
-			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
+			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or T.text,
 		})
 		tw(avoidTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 		tw(avoidStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
@@ -9576,7 +9576,7 @@ local buildOk, buildErr = pcall(function()
 	UMBRA_SYNC[#UMBRA_SYNC + 1] = function()
 		local on = Dodge.avoidEnabled and true or false
 		avoidKnob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-		avoidKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
+		avoidKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or T.text
 		avoidTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track
 		avoidStroke.Transparency = on and 0.9 or 0.4
 		avoidSub.TextColor3 = on and T.text or T.sub
@@ -11918,7 +11918,7 @@ end
 		Size = UDim2.fromOffset(14, 14),
 		Position = UDim2.new(0, 3, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
-		BackgroundColor3 = Color3.fromRGB(110, 110, 120),
+		BackgroundColor3 = T.text,
 		BorderSizePixel = 0,
 		ZIndex = 2,
 	}, chargeTrack)
@@ -11928,7 +11928,7 @@ end
 	-- on every click, so the drawing can never disagree with the flag.
 	local function paintChargeSwitch(on)
 		chargeKnob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-		chargeKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
+		chargeKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or T.text
 		chargeTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track
 		chargeStroke.Transparency = on and 0.9 or 0.4
 		chargeStroke.Color = on and T.white or T.ghost
@@ -11960,7 +11960,7 @@ end
 		-- paint FIRST so the knob always answers the tap, before the worker call
 		tw(chargeKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
-			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
+			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or T.text,
 		})
 		tw(chargeTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 		tw(chargeStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
@@ -12011,7 +12011,7 @@ end
 		Size = UDim2.fromOffset(14, 14),
 		Position = UDim2.new(0, 3, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
-		BackgroundColor3 = Color3.fromRGB(110, 110, 120),
+		BackgroundColor3 = T.text,
 		BorderSizePixel = 0,
 		ZIndex = 2,
 	}, blastTrack)
@@ -12019,7 +12019,7 @@ end
 	local function paintBlastSwitch(on)
 		tw(blastKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
-			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
+			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or T.text,
 		})
 		tw(blastTrack, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 		tw(blastStroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
@@ -12113,7 +12113,7 @@ end
 			Size = UDim2.fromOffset(14, 14),
 			Position = UDim2.new(0, 3, 0.5, 0),
 			AnchorPoint = Vector2.new(0, 0.5),
-			BackgroundColor3 = Color3.fromRGB(110, 110, 120),
+			BackgroundColor3 = T.text,
 			BorderSizePixel = 0,
 			ZIndex = 2,
 		}, track)
@@ -12122,7 +12122,7 @@ end
 			-- same animation as the Ultra instinct toggle (tw, not a snap)
 			tw(knob, 0.16, {
 				Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
-				BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
+				BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or T.text,
 			})
 			tw(track, 0.16, { BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or T.track })
 			tw(stroke, 0.16, { Transparency = on and 0.9 or 0.4, Color = on and T.white or T.ghost })
@@ -12294,7 +12294,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.47",
+		version = "v20.48",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
