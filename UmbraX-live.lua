@@ -2022,7 +2022,6 @@ local function makeWindow(cfg)
 		}, gui)
 		new("UICorner", { CornerRadius = UDim.new(0, 14) }, card)
 		new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.1 }, card)
-		local cScale = new("UIScale", { Scale = 0.92 }, card)
 		new("TextLabel", {
 			Size = UDim2.new(1, -28, 0, 52),
 			Position = UDim2.new(0, 14, 0, 14),
@@ -2061,16 +2060,47 @@ local function makeWindow(cfg)
 		confirmBtn("No", false, function()
 			dismissConfirm()
 		end)
+		-- pure opacity fade (no scale): a=1 invisible, a=0 fully shown. Covers card bg, its GuiObject
+		-- children (incl. the Yes/No boxes), their text and every stroke, so nothing pops or grows.
+		local function cset(a)
+			card.BackgroundTransparency = a
+			for _, d in ipairs(card:GetDescendants()) do
+				if d:IsA("GuiObject") then
+					d.BackgroundTransparency = a
+				end
+				if d:IsA("TextLabel") or d:IsA("TextButton") then
+					d.TextTransparency = a
+				end
+				if d:IsA("UIStroke") then
+					d.Transparency = a
+				end
+			end
+		end
+		local function cfade(a, dur)
+			tw(card, dur, { BackgroundTransparency = a })
+			for _, d in ipairs(card:GetDescendants()) do
+				if d:IsA("GuiObject") then
+					tw(d, dur, { BackgroundTransparency = a })
+				end
+				if d:IsA("TextLabel") or d:IsA("TextButton") then
+					tw(d, dur, { TextTransparency = a })
+				end
+				if d:IsA("UIStroke") then
+					tw(d, dur, { Transparency = a })
+				end
+			end
+		end
+		cset(1)
 		dismissConfirm = function()
 			if not confirmShown then
 				return
 			end
 			confirmShown = false
 			pcall(function()
-				tw(back, 0.14, { BackgroundTransparency = 1 })
-				tw(cScale, 0.14, { Scale = 0.92 })
+				tw(back, 0.18, { BackgroundTransparency = 1 })
+				cfade(1, 0.18)
 			end)
-			task.delay(0.16, function()
+			task.delay(0.2, function()
 				pcall(function()
 					card:Destroy()
 					back:Destroy()
@@ -2082,8 +2112,8 @@ local function makeWindow(cfg)
 		end, nil, true)
 		task.defer(function()
 			pcall(function()
-				tw(back, 0.16, { BackgroundTransparency = 0.45 })
-				tw(cScale, 0.16, { Scale = 1 })
+				tw(back, 0.18, { BackgroundTransparency = 0.45 })
+				cfade(0, 0.18)
 			end)
 		end)
 	end
@@ -9049,7 +9079,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.23",
+		version = "v20.24",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11981,7 +12011,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.23",
+		version = "v20.24",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
