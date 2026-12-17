@@ -204,7 +204,7 @@ local SPL_ACCENT2 = Color3.fromRGB(96, 200, 255)
 local SPL_HOT = Color3.fromRGB(255, 92, 170)
 local T_TEXT = Color3.fromRGB(238, 238, 244)
 -- a longer reveal so the animation is actually seen (was a ~1ms flash on a warm client)
-local SPL_MIN_SECS = 2.4
+local SPL_MIN_SECS = 1.3
 local SPL_TIPS = {
 	"summoning the shadow...",
 	"reading every remote...",
@@ -8710,7 +8710,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.10",
+		version = "v20.11",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10050,21 +10050,7 @@ function Fight.autoTrainWork(now)
 			Fight.autoTrainPress(target)
 		end
 	end
-	if Fight.autoTrainSub and Fight.autoTrainSub.Parent then
-		local ag = umbraStatVal("Agility")
-		local agTxt = ag and ("  -  agi " .. string.format("%.1fM", ag / 1000000)) or ""
-		if not target then
-			Fight.autoTrainSub.Text = "all maxed - zenkai ready" .. agTxt
-		elseif not formReady then
-			Fight.autoTrainSub.Text = "transforming to " .. tostring(Fight.trainFormWant or "?") .. " first" .. agTxt
-		else
-			local cTxt = ""
-			if Fight.trainCombatOn and Fight.combatRate and Fight.combatRate > 0 then
-				cTxt = string.format("  -  E %.1f/s%s", Fight.combatRate, Fight.combatSlowing and " SLOWING" or "")
-			end
-			Fight.autoTrainSub.Text = "training " .. target .. " here" .. agTxt .. cTxt
-		end
-	end
+	-- the sub-line stays the short static description set at build; no live status/log text under the button
 end
 -- AUTO BEST TRAINING FORM: which owned mode trains fastest. The weights are the max mastery "Training"
 -- multiplier per mode, read out of the decompiled Skills.Definitions.Mode table (game_dumps/Mode_full).
@@ -10289,15 +10275,8 @@ function Fight.startPartySpamLoop()
 	Fight.partySpamLoop = true
 	task.spawn(function()
 		while Fight.partySpamOn do
-			local ok, n = pcall(Fight.partySpamOnce)
-			if Fight.partySpamSub and Fight.partySpamSub.Parent then
-				Fight.partySpamSub.Text = ok and ("inviting " .. tostring(n) .. " players")
-					or ("error: " .. tostring(n))
-			end
+			pcall(Fight.partySpamOnce)
 			task.wait((Fight.cfg and Fight.cfg.partySpamEvery) or 1)
-		end
-		if Fight.partySpamSub and Fight.partySpamSub.Parent then
-			Fight.partySpamSub.Text = "party spam off"
 		end
 		Fight.partySpamLoop = false
 	end)
@@ -10334,9 +10313,6 @@ function Fight.stopAutoTrain()
 	pcall(Fight.stopSmash)
 	pcall(Fight.stopCombat)
 	Fight.applyAutoTrainTarget(nil)
-	if Fight.autoTrainSub and Fight.autoTrainSub.Parent then
-		Fight.autoTrainSub.Text = "trains one stat to cap"
-	end
 end
 function Fight.setAutoTrain(on)
 	on = on and true or false
@@ -11521,14 +11497,14 @@ end
 		return sub
 	end
 
-	local autoTrainSub = addSwitchRow(7, "Auto Train", "trains to cap, hops worlds - boot:" .. tostring(Fight.bootPersist or "?"), function()
+	local autoTrainSub = addSwitchRow(7, "Auto Train", "trains to cap, hops worlds", function()
 		return Fight.autoTrainOn
 	end, function(on)
 		Fight.setAutoTrain(on)
 	end, "bolt")
 	Fight.autoTrainSub = autoTrainSub
 
-	addSwitchRow(8, "Auto Zenkai", "presses ZENKAI when all stats maxed - boot:" .. tostring(Fight.bootZenkaiPersist or "?"), function()
+	addSwitchRow(8, "Auto Zenkai", "presses ZENKAI when all stats maxed", function()
 		return Fight.autoZenkaiOn
 	end, function(on)
 		Fight.setAutoZenkai(on)
@@ -11650,12 +11626,12 @@ end
 		ZIndex = 0,
 	}, gui)
 
-	-- footer
+	-- footer: clean version label only (no boot/status log)
 	new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 16),
 		BackgroundTransparency = 1,
 		Font = FONT,
-		Text = "boot: " .. tostring(Fight.bootStatus or "unknown"),
+		Text = "UmbraX v20.11",
 		TextSize = 10,
 		TextColor3 = T.ghost,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -11663,7 +11639,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.10",
+		version = "v20.11",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
