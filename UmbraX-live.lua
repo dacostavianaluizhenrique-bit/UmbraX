@@ -1488,7 +1488,7 @@ local function tabTweenAlpha(row, a, t)
 		end
 	end
 end
-local function makeTabbed(win, tabs)
+local function makeTabbed(frame, body, tabs)
 	local RAILW = 76
 	local rail = new("Frame", {
 		Name = "TabRail",
@@ -1498,7 +1498,7 @@ local function makeTabbed(win, tabs)
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 		ZIndex = 2,
-	}, win)
+	}, frame)
 	new("Frame", {
 		Size = UDim2.new(0, 1, 1, 0),
 		Position = UDim2.new(1, -1, 0, 0),
@@ -1507,24 +1507,33 @@ local function makeTabbed(win, tabs)
 		BorderSizePixel = 0,
 		ZIndex = 3,
 	}, rail)
-	local body = win:FindFirstChild("Body")
 	if body then
 		body.Position = UDim2.new(0, RAILW, 0, 32)
 		body.Size = UDim2.new(1, -RAILW, 1, -36)
 	end
 	local btns = {}
+	local accents = {}
+	local labels = {}
 	local rows = {}
 	local current = nil
-	local function styleBtn(b, on)
+	local function styleBtn(nm, on)
+		local b = btns[nm]
+		if not b then
+			return
+		end
 		b.BackgroundColor3 = on and Color3.fromRGB(25, 25, 32) or Color3.fromRGB(9, 9, 12)
 		b.BackgroundTransparency = on and 0 or 1
-		b.Accent.BackgroundTransparency = on and 0 or 1
-		b.Label.TextColor3 = on and Color3.fromRGB(240, 240, 245) or Color3.fromRGB(122, 122, 132)
+		if accents[nm] then
+			accents[nm].BackgroundTransparency = on and 0 or 1
+		end
+		if labels[nm] then
+			labels[nm].TextColor3 = on and Color3.fromRGB(240, 240, 245) or Color3.fromRGB(122, 122, 132)
+		end
 	end
 	local function applyTab(name, instant)
 		current = name
-		for nm, b in pairs(btns) do
-			styleBtn(b, nm == name)
+		for nm in pairs(btns) do
+			styleBtn(nm, nm == name)
 		end
 		for _, r in ipairs(rows) do
 			if r.tab == name then
@@ -1589,9 +1598,9 @@ local function makeTabbed(win, tabs)
 			TextXAlignment = Enum.TextXAlignment.Left,
 			ZIndex = 4,
 		}, b)
-		b.Accent = accent
-		b.Label = lbl
 		btns[t.name] = b
+		accents[t.name] = accent
+		labels[t.name] = lbl
 		onTap(b, function()
 			applyTab(t.name)
 		end, nil, true)
@@ -8936,7 +8945,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.15",
+		version = "v20.16",
 		size = Vector2.new(440, 300),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -8954,7 +8963,7 @@ local buildOk, buildErr = pcall(function()
 
 	local list = win.scroll
 	-- left icon-tab rail; rows are tagged with their tab and faded on switch
-	local tabs = makeTabbed(win, {
+	local tabs = makeTabbed(win.win, win.body, {
 		{ name = "combat", label = "Combat", icon = "combat" },
 		{ name = "farm", label = "Farm", icon = "farm" },
 		{ name = "troll", label = "Troll", icon = "troll" },
@@ -11882,7 +11891,7 @@ end
 		Size = UDim2.new(1, 0, 0, 16),
 		BackgroundTransparency = 1,
 		Font = FONT,
-		Text = "UmbraX v20.15",
+		Text = "UmbraX v20.16",
 		TextSize = 10,
 		TextColor3 = T.ghost,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -11890,7 +11899,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.15",
+		version = "v20.16",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
