@@ -1177,7 +1177,7 @@ local function attachDrag(win, surface)
 		end
 		local vp, sz, abs = cam.ViewportSize * 1.2, win.AbsoluteSize, win.AbsolutePosition
 		local hiX = math.max(0, vp.X - sz.X)
-		local hiY = math.max(0, vp.Y - sz.Y)
+		local hiY = math.max(0, vp.Y - sz.Y) + 100
 		local nx = math.max(0, math.min(abs.X, hiX))
 		local ny = math.max(0, math.min(abs.Y, hiY))
 		if nx ~= abs.X or ny ~= abs.Y then
@@ -1680,10 +1680,10 @@ local function makeTabbed(frame, body, tabs)
 		Size = UDim2.new(0, 1, 1, 0),
 		Position = UDim2.new(1, -1, 0, 0),
 		BackgroundColor3 = T.stroke,
-		BackgroundTransparency = 0.4,
+		BackgroundTransparency = 0.25,
 		BorderSizePixel = 0,
-		ZIndex = 3,
-	}, rail)
+		ZIndex = 6,
+	}, rail, "stroke")
 	if body then
 		body.Position = UDim2.new(0, RAILW, 0, 32)
 		body.Size = UDim2.new(1, -RAILW, 1, -36)
@@ -9332,7 +9332,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.40",
+		version = "v20.41",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12267,7 +12267,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.40",
+		version = "v20.41",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
