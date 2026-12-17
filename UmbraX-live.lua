@@ -8665,7 +8665,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.1",
+		version = "v20.2",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11274,26 +11274,50 @@ end
 	blastClick.MouseLeave:Connect(function()
 		tw(blastRow, 0.2, { BackgroundColor3 = T.panel })
 	end)
-	-- SAME handler as the Ultra instinct toggle: plain onTap (internal press/release/drag-veto), flip +
-	-- animate + save on commit. Replaced the old press-paint/intent wiring that twitched.
-	-- Auto Blast flips the instant of TOUCH (InputBegan / MouseButton1Down), not on release: the switch
-	-- paints first, then the real start/stop runs. This is the press-first rule he demands - the knob must
-	-- move the millisecond his finger lands. Debounced so Touch+MouseButton1Down can't double-toggle.
-	local abLastToggle = -1e9
-	local function blastToggle()
+	-- Auto Blast: paint the knob the INSTANT of touch (instant visual), but only COMMIT on release if the
+	-- finger stayed within 11px. A scroll travels >11px -> the knob snaps back to its real state and nothing
+	-- toggles. Press-paint + travel-cancel = instant feedback AND scrolling never flips the row.
+	local abIntent, abDown, abPressed, abLast = nil, nil, false, -1e9
+	local function abPaint(on)
+		paintBlastSwitch(on)
+		if blastSub.Parent then
+			blastSub.Text = on and "aimed blasts, no lock-on needed" or "Off"
+		end
+	end
+	local function abPress(x, y)
 		local now = os.clock()
-		if now - abLastToggle < 0.25 then
+		if now - abLast < 0.25 then
 			return
 		end
-		abLastToggle = now
-		local want = not (Fight.blastOn and true or false)
-		Fight.blastOn = want
-		-- visual FIRST, before any feature work, so the knob answers the touch immediately
-		paintBlastSwitch(want)
-		if blastSub.Parent then
-			blastSub.Text = want and "aimed blasts, no lock-on needed" or "Off"
+		abLast = now
+		abPressed = true
+		abIntent = not (Fight.blastOn and true or false)
+		abDown = x and { X = x, Y = y } or nil
+		abPaint(abIntent)
+	end
+	local function abMove(x, y)
+		if not abPressed or not abDown or not x then
+			return
 		end
-		print("[AB] toggle fired on touch, want=" .. tostring(want) .. " abOn=" .. tostring(Fight.abOn))
+		local dx, dy = x - abDown.X, y - abDown.Y
+		if (dx * dx + dy * dy) > 121 then
+			abPressed = false
+			abIntent = nil
+			abPaint(Fight.blastOn and true or false)
+		end
+	end
+	local function abRelease()
+		if not abPressed then
+			return
+		end
+		abPressed = false
+		local want = abIntent
+		abIntent = nil
+		if want == nil then
+			return
+		end
+		Fight.blastOn = want
+		print("[AB] commit on release, want=" .. tostring(want) .. " abOn=" .. tostring(Fight.abOn))
 		if want then
 			Fight.blastTickN = 0
 			Fight.blastNote = Fight.abStart() and "armed" or "no dispatcher here"
@@ -11307,10 +11331,29 @@ end
 		blastClick.InputBegan:Connect(function(input)
 			local ut = input.UserInputType
 			if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then
-				blastToggle()
+				local p = input.Position
+				abPress(p and p.X or 0, p and p.Y or 0)
 			end
 		end)
-		blastClick.MouseButton1Down:Connect(blastToggle)
+		blastClick.InputChanged:Connect(function(input)
+			local ut = input.UserInputType
+			if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseMovement then
+				local p = input.Position
+				abMove(p and p.X or 0, p and p.Y or 0)
+			end
+		end)
+		blastClick.InputEnded:Connect(function(input)
+			local ut = input.UserInputType
+			if ut == Enum.UserInputType.Touch or ut == Enum.UserInputType.MouseButton1 then
+				abRelease()
+			end
+		end)
+		blastClick.MouseButton1Down:Connect(function(x, y)
+			abPress(x, y)
+		end)
+		blastClick.MouseButton1Up:Connect(function()
+			abRelease()
+		end)
 	end)
 	-- TRAINING section -----------------------------------------------------
 	new("TextLabel", {
@@ -11551,7 +11594,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.1",
+		version = "v20.2",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
