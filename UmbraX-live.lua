@@ -1861,7 +1861,7 @@ local function makeTabbed(frame, body, tabs)
 			Size = UDim2.new(0, 12, 0, 2),
 			Position = UDim2.new(0.5, 0, 0.5, dy),
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			BackgroundColor3 = Color3.fromRGB(196, 196, 206),
+			BackgroundColor3 = T.text,
 			BorderSizePixel = 0,
 			ZIndex = 4,
 		}, tabToggle)
@@ -2018,12 +2018,12 @@ local function makeWindow(cfg)
 			Text = glyph,
 			Font = FONT_BOLD,
 			TextSize = 14,
-			TextColor3 = T.sub,
+			TextColor3 = T.text,
 			AutoButtonColor = false,
 			ZIndex = 3,
 		}, handle, "button")
 		new("UICorner", { CornerRadius = UDim.new(0, 7) }, b)
-		hover(b, { BackgroundTransparency = 0, TextColor3 = T.text }, { BackgroundTransparency = 0.35, TextColor3 = T.sub })
+		hover(b, { BackgroundTransparency = 0, TextColor3 = T.text }, { BackgroundTransparency = 0.35, TextColor3 = T.text })
 		return b
 	end
 
