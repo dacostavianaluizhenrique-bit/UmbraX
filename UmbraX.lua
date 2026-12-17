@@ -8665,7 +8665,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.2",
+		version = "v20.3",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11277,7 +11277,7 @@ end
 	-- Auto Blast: paint the knob the INSTANT of touch (instant visual), but only COMMIT on release if the
 	-- finger stayed within 11px. A scroll travels >11px -> the knob snaps back to its real state and nothing
 	-- toggles. Press-paint + travel-cancel = instant feedback AND scrolling never flips the row.
-	local abIntent, abDown, abPressed, abLast = nil, nil, false, -1e9
+	local abIntent, abDown, abPressed, abPainted, abLast = nil, nil, false, false, -1e9
 	local function abPaint(on)
 		paintBlastSwitch(on)
 		if blastSub.Parent then
@@ -11291,9 +11291,17 @@ end
 		end
 		abLast = now
 		abPressed = true
+		abPainted = false
 		abIntent = not (Fight.blastOn and true or false)
 		abDown = x and { X = x, Y = y } or nil
-		abPaint(abIntent)
+		-- hold the paint ~90ms: a scroll moves within that window so it NEVER flickers; a real tap settles
+		-- and paints (or, if lifted sooner, paints on release below).
+		task.delay(0.09, function()
+			if abPressed and not abPainted and abIntent ~= nil then
+				abPainted = true
+				abPaint(abIntent)
+			end
+		end)
 	end
 	local function abMove(x, y)
 		if not abPressed or not abDown or not x then
@@ -11303,7 +11311,10 @@ end
 		if (dx * dx + dy * dy) > 121 then
 			abPressed = false
 			abIntent = nil
-			abPaint(Fight.blastOn and true or false)
+			if abPainted then
+				abPainted = false
+				abPaint(Fight.blastOn and true or false)
+			end
 		end
 	end
 	local function abRelease()
@@ -11316,6 +11327,10 @@ end
 		if want == nil then
 			return
 		end
+		if not abPainted then
+			abPaint(want)
+		end
+		abPainted = false
 		Fight.blastOn = want
 		print("[AB] commit on release, want=" .. tostring(want) .. " abOn=" .. tostring(Fight.abOn))
 		if want then
@@ -11594,7 +11609,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.2",
+		version = "v20.3",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
