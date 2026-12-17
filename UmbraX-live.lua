@@ -8665,7 +8665,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.3",
+		version = "v20.4",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -8740,12 +8740,14 @@ local buildOk, buildErr = pcall(function()
 	new("UICorner", { CornerRadius = UDim.new(0, 7) }, knob)
 
 	local toggleClick = new("TextButton", {
-		Size = UDim2.new(1, 0, 1, 0),
+		Size = UDim2.fromOffset(54, 30),
+		Position = UDim2.new(1, -8, 0.5, 0),
+		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = "",
 		AutoButtonColor = false,
-		ZIndex = 2,
+		ZIndex = 3,
 	}, toggleRow)
 	toggleClick.MouseEnter:Connect(function()
 		tw(toggleRow, 0.2, { BackgroundColor3 = T.panelHi })
@@ -11177,12 +11179,14 @@ end
 	paintChargeSwitch(Fight.rechargeOn and true or false)
 
 	local chargeClick = new("TextButton", {
-		Size = UDim2.new(1, 0, 1, 0),
+		Size = UDim2.fromOffset(54, 30),
+		Position = UDim2.new(1, -8, 0.5, 0),
+		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = "",
 		AutoButtonColor = false,
-		ZIndex = 2,
+		ZIndex = 3,
 	}, chargeRow)
 	chargeClick.MouseEnter:Connect(function()
 		tw(chargeRow, 0.2, { BackgroundColor3 = T.panelHi })
@@ -11261,12 +11265,14 @@ end
 	end
 	paintBlastSwitch(Fight.blastOn and true or false)
 	local blastClick = new("TextButton", {
-		Size = UDim2.new(1, 0, 1, 0),
+		Size = UDim2.fromOffset(54, 30),
+		Position = UDim2.new(1, -8, 0.5, 0),
+		AnchorPoint = Vector2.new(1, 0.5),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = "",
 		AutoButtonColor = false,
-		ZIndex = 2,
+		ZIndex = 3,
 	}, blastRow)
 	blastClick.MouseEnter:Connect(function()
 		tw(blastRow, 0.2, { BackgroundColor3 = T.panelHi })
@@ -11442,12 +11448,14 @@ end
 		end
 		paint(getOn() and true or false)
 		local click = new("TextButton", {
-			Size = UDim2.new(1, 0, 1, 0),
+			Size = UDim2.fromOffset(54, 30),
+			Position = UDim2.new(1, -8, 0.5, 0),
+			AnchorPoint = Vector2.new(1, 0.5),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Text = "",
 			AutoButtonColor = false,
-			ZIndex = 2,
+			ZIndex = 3,
 		}, row)
 		click.MouseEnter:Connect(function()
 			tw(row, 0.2, { BackgroundColor3 = T.panelHi })
@@ -11609,7 +11617,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.3",
+		version = "v20.4",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
