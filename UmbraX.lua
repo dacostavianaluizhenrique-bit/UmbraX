@@ -1609,6 +1609,48 @@ local function makeTabbed(frame, body, tabs)
 	function api.show(name, instant)
 		applyTab(name, instant)
 	end
+	-- tab-rail collapse toggle: lives in the handle bar (child of Handle, so setMin hides it with the
+	-- whole header). Slides the rail off the left edge and reclaims its width for the body.
+	local collapsed = false
+	local handle = frame:FindFirstChild("Handle") or frame
+	local tabToggle = new("TextButton", {
+		Name = "TabToggle",
+		Size = UDim2.fromOffset(24, 24),
+		Position = UDim2.new(1, -96, 0.5, 0),
+		AnchorPoint = Vector2.new(0, 0.5),
+		BackgroundColor3 = Color3.fromRGB(28, 28, 33),
+		BackgroundTransparency = 0.35,
+		BorderSizePixel = 0,
+		Text = "<",
+		Font = FONT_BOLD,
+		TextSize = 14,
+		TextColor3 = T.sub,
+		AutoButtonColor = false,
+		ZIndex = 3,
+	}, handle)
+	new("UICorner", { CornerRadius = UDim.new(0, 7) }, tabToggle)
+	hover(tabToggle, { BackgroundTransparency = 0, TextColor3 = T.text }, { BackgroundTransparency = 0.35, TextColor3 = T.sub })
+	local function setCollapsed(on)
+		collapsed = on
+		tabToggle.Text = on and ">" or "<"
+		if on then
+			tw(rail, 0.22, { Position = UDim2.new(0, -RAILW, 0, 36) })
+			if body then
+				tw(body, 0.22, { Position = UDim2.new(0, 0, 0, 32), Size = UDim2.new(1, 0, 1, -36) })
+			end
+		else
+			tw(rail, 0.22, { Position = UDim2.new(0, 0, 0, 36) })
+			if body then
+				tw(body, 0.22, { Position = UDim2.new(0, RAILW, 0, 32), Size = UDim2.new(1, -RAILW, 1, -36) })
+			end
+		end
+	end
+	onTap(tabToggle, function()
+		setCollapsed(not collapsed)
+	end, nil, true)
+	function api.setCollapsed(on)
+		setCollapsed(on and true or false)
+	end
 	return api
 end
 
@@ -8773,36 +8815,6 @@ Splash.step(42, "connecting to the game")
 task.wait(0.03)
 pcall(Diag.hookRemotes)
 
--- RELOAD-STORM BREAKER: if this VM restarted many times in a short window (a teleport/reload loop),
--- refuse to auto-resume Auto Train so an endless hop chain can never crash the game. Disk counter
--- survives the hop, so it sees the whole chain.
-Fight.autoTrainStorm = false
-pcall(function()
-	if not (isfile and readfile and writefile) then
-		return
-	end
-	local f = "UmbraX_boot.txt"
-	local now = os.time()
-	local cnt = 1
-	local ok, t = pcall(readfile, f)
-	if ok and type(t) == "string" then
-		local pc, pt = t:match("^(%d+)|(%d+)$")
-		pc = tonumber(pc) or 0
-		pt = tonumber(pt) or 0
-		-- only count RAPID restarts (<12s apart) as a storm; legit auto-train hops are >=15s apart
-		if now - pt <= 12 then
-			cnt = pc + 1
-		else
-			cnt = 1
-		end
-	end
-	pcall(writefile, f, tostring(cnt) .. "|" .. tostring(now))
-	if cnt >= 5 then
-		Fight.autoTrainStorm = true
-		print("[UmbraX] RELOAD STORM (" .. cnt .. " rapid boots) - auto-train will NOT auto-resume")
-	end
-end)
-
 -- restore his last session's settings BEFORE the panel is built, so every switch is drawn in the state
 -- it actually loads in
 Splash.step(54, "restoring your settings")
@@ -8813,13 +8825,6 @@ pcall(UmbraLoad)
 -- We do NOT delete the marker here - only after the worker is confirmed running (build-end), so a crash
 -- mid-load can't lose the resume.
 pcall(function()
-	-- storm guard: if we are mid a reload loop, do NOT resume auto-train (and clear its marker)
-	if Fight.autoTrainStorm then
-		Fight.autoTrainOn = false
-		UmbraClearResume()
-		Fight.bootPersist = "false (storm guard)"
-		return
-	end
 	-- The SAVED settings file is the user's last explicit choice and survives the hop on disk. If it says
 	-- OFF, that is FINAL - it outranks any stale resume marker or in-flight payload that autoTrainWork
 	-- armed right before a world-hop. This is what makes "turn off" actually stick across hops.
@@ -8950,7 +8955,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.19",
+		version = "v20.20",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11882,7 +11887,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.19",
+		version = "v20.20",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
