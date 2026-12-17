@@ -744,6 +744,10 @@ UMBRA_LAST_TOUCH = nil
 -- While auto-blast runs, the game injects synthetic mobile touches from our dispatcher taps. UMBRA_BLASTING
 -- makes the global tracker IGNORE those so real taps on toggles/close are never mis-read as drags/scrolls.
 UMBRA_BLASTING = false
+-- registry of "repaint this switch from its live flag" closures. Every toggle row adds one; at boot-end
+-- (after UmbraLoad + marker/genv resume + worker re-arms) we run them ALL, so the switches always show the
+-- true restored state even if the panel painted before a late resume set a flag.
+UMBRA_SYNC = {}
 pcall(function()
 	UIS.InputBegan:Connect(function(input)
 		if UMBRA_BLASTING then
@@ -8700,7 +8704,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.7",
+		version = "v20.8",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -8824,6 +8828,15 @@ local buildOk, buildErr = pcall(function()
 		toggleSub.Text = "On: dodges attacks"
 		toggleSub.TextColor3 = T.text
 	end
+	UMBRA_SYNC[#UMBRA_SYNC + 1] = function()
+		local on = toggleState.on and true or false
+		knob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+		knob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
+		track.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
+		trackStroke.Transparency = on and 0.9 or 0.4
+		toggleSub.Text = on and "On: dodges attacks" or "Off"
+		toggleSub.TextColor3 = on and T.text or T.sub
+	end
 
 	-- avoid players row (toggle + distance slider)
 	local avoidRow = new("Frame", {
@@ -8900,6 +8913,14 @@ local buildOk, buildErr = pcall(function()
 		avoidTrack.BackgroundColor3 = Color3.fromRGB(238, 238, 244)
 		avoidStroke.Transparency = 0.9
 		avoidSub.TextColor3 = T.text
+	end
+	UMBRA_SYNC[#UMBRA_SYNC + 1] = function()
+		local on = Dodge.avoidEnabled and true or false
+		avoidKnob.Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+		avoidKnob.BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120)
+		avoidTrack.BackgroundColor3 = on and Color3.fromRGB(238, 238, 244) or Color3.fromRGB(24, 24, 29)
+		avoidStroke.Transparency = on and 0.9 or 0.4
+		avoidSub.TextColor3 = on and T.text or T.sub
 	end
 
 	local slider = new("Frame", {
@@ -10277,6 +10298,13 @@ function Fight.startPartySpamLoop()
 end
 function Fight.stopAutoTrain()
 	Fight.autoTrainOn = false
+	-- kill EVERY sub-press path, not just the loop: stopTrainKi/stopSmash only release keys, they do NOT
+	-- clear the flags, so the heartbeat beats kept pressing Ki/R (and the combat worker kept pressing E)
+	-- after the toggle went off. Clearing the flags here is what actually stops it internally.
+	Fight.trainKiOn = false
+	Fight.smashOn = false
+	Fight.trainCombatOn = false
+	Fight.combatLoop = false
 	Fight.autoTrainCur = nil
 	Fight.autoTrainTarget = nil
 	Fight.travelStage = nil
@@ -11252,6 +11280,9 @@ end
 		chargeSub.TextColor3 = on and T.text or T.sub
 	end
 	paintChargeSwitch(Fight.rechargeOn and true or false)
+	UMBRA_SYNC[#UMBRA_SYNC + 1] = function()
+		paintChargeSwitch(Fight.rechargeOn and true or false)
+	end
 
 	local chargeClick = new("TextButton", {
 		Size = UDim2.fromOffset(54, 30),
@@ -11339,6 +11370,9 @@ end
 		tw(blastSub, 0.16, { TextColor3 = on and T.text or T.sub })
 	end
 	paintBlastSwitch(Fight.blastOn and true or false)
+	UMBRA_SYNC[#UMBRA_SYNC + 1] = function()
+		paintBlastSwitch(Fight.blastOn and true or false)
+	end
 	local blastClick = new("TextButton", {
 		Size = UDim2.fromOffset(54, 30),
 		Position = UDim2.new(1, -8, 0.5, 0),
@@ -11447,6 +11481,9 @@ end
 			tw(sub, 0.16, { TextColor3 = on and T.text or T.sub })
 		end
 		paint(getOn() and true or false)
+		UMBRA_SYNC[#UMBRA_SYNC + 1] = function()
+			paint(getOn() and true or false)
+		end
 		local click = new("TextButton", {
 			Size = UDim2.fromOffset(54, 30),
 			Position = UDim2.new(1, -8, 0.5, 0),
@@ -11619,7 +11656,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.7",
+		version = "v20.8",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -11755,6 +11792,11 @@ end
 	-- anti-AFK: always on while the tool runs, no control - keeps the game's idle clock from ever
 	-- reaching the 900s AfkTeleportRequest that would hop us out of training
 	pcall(Fight.startAfkKeepAlive)
+	-- FINAL SWITCH SYNC: after UmbraLoad + marker/genv resume + all worker re-arms, repaint EVERY toggle
+	-- from its now-authoritative flag, so the panel can never show a stale OFF after a hop reload.
+	for _, fn in ipairs(UMBRA_SYNC) do
+		pcall(fn)
+	end
 	genv.UmbraX = api
 	genv.UltraInstinct = nil
 
