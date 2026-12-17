@@ -706,17 +706,17 @@ UMBRA_THEME = {
 			{14,14,17},{17,17,21},{9,9,12},{17,17,20},{25,25,30},{25,25,32},{40,40,46},{28,28,33},
 			{126,104,255},{139,123,255},{91,200,255},{72,72,80},{10,10,12} } },
 		{ name = "Crimson", c = {
-			{44,16,24},{54,20,30},{40,14,22},{50,18,28},{74,26,40},{128,32,58},{150,60,84},{96,28,46},
-			{244,80,104},{255,120,134},{255,70,128},{170,90,110},{30,11,16} } },
+			{48,18,26},{58,22,32},{44,16,24},{84,28,44},{108,36,56},{150,40,72},{160,70,92},{120,38,60},
+			{244,80,104},{255,120,134},{255,70,128},{170,90,110},{34,13,19} } },
 		{ name = "Cyan", c = {
-			{16,28,40},{20,36,52},{14,26,40},{18,34,50},{26,50,74},{30,86,128},{52,110,150},{34,66,98},
-			{84,214,255},{136,236,255},{84,164,255},{70,120,160},{12,24,38} } },
+			{20,36,52},{26,46,66},{18,32,48},{30,58,84},{40,76,108},{46,104,150},{70,120,160},{46,82,116},
+			{84,214,255},{136,236,255},{84,164,255},{90,140,170},{16,28,42} } },
 		{ name = "Emerald", c = {
-			{16,34,28},{20,40,32},{14,30,24},{18,38,30},{26,58,44},{30,104,72},{52,120,92},{34,74,56},
-			{84,236,156},{142,255,192},{84,255,214},{72,128,104},{12,28,22} } },
+			{20,44,36},{26,54,44},{18,38,30},{30,70,54},{42,90,68},{40,120,84},{70,130,100},{44,94,68},
+			{84,236,156},{142,255,192},{84,255,214},{90,150,120},{16,34,26} } },
 		{ name = "Solar", c = {
-			{40,30,14},{50,38,18},{36,28,13},{46,34,17},{70,52,26},{128,86,34},{150,110,54},{96,66,28},
-			{255,186,78},{255,216,128},{255,156,66},{170,130,68},{28,22,11} } },
+			{48,36,18},{60,44,22},{44,32,16},{84,62,28},{110,80,38},{150,104,40},{160,120,60},{120,84,36},
+			{255,186,78},{255,216,128},{255,156,66},{170,130,68},{34,26,14} } },
 	},
 }
 function UMBRA_THEME.nameOf(idx)
@@ -9291,7 +9291,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.31",
+		version = "v20.32",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11811,7 +11811,7 @@ end
 
 	-- AUTO CHARGE row: ON means the bar is held at the ceiling, not rescued at empty
 	local chargeRow = rowBase(4)
-	tabs.tag(chargeRow, "combat")
+	tabs.tag(chargeRow, "farm")
 	new("TextLabel", {
 		Size = UDim2.new(1, -60, 0, 13),
 		Position = UDim2.new(0, 10, 0, 6),
@@ -12226,7 +12226,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.31",
+		version = "v20.32",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -12409,8 +12409,8 @@ end
 	-- swatch; the current preset gets an accent border + dot and a tinted fill.
 	local themeOpen = false
 	local MENU_W = 250
-	local ROW_H = 40
-	local MENU_H = 8 + 4 * ROW_H + 3 * 6 + 8
+	local ROW_H = 34
+	local MENU_H = 8 + 3 * ROW_H + 2 * 6 + 8
 	local function refreshThemeBtn()
 		themeBtn.Text = UMBRA_THEME.nameOf(UMBRA_THEME.current) .. (themeOpen and "    ^" or "    v")
 	end
@@ -12476,7 +12476,7 @@ end
 			new("UICorner", { CornerRadius = UDim.new(0, 8) }, item)
 			new("UIStroke", { Color = Color3.fromRGB(acc[1], acc[2], acc[3]), Thickness = cur and 2 or 1, Transparency = cur and 0.05 or 0.6 }, item)
 			new("Frame", {
-				Size = UDim2.fromOffset(22, 22),
+				Size = UDim2.fromOffset(20, 20),
 				Position = UDim2.new(0, 12, 0.5, 0),
 				AnchorPoint = Vector2.new(0, 0.5),
 				BackgroundColor3 = Color3.fromRGB(acc[1], acc[2], acc[3]),
@@ -12484,25 +12484,30 @@ end
 				ZIndex = 62,
 			}, item)
 			new("TextLabel", {
-				Size = UDim2.new(1, -76, 1, 0),
-				Position = UDim2.new(0, 44, 0, 0),
+				Size = UDim2.new(1, -84, 1, 0),
+				Position = UDim2.new(0, 40, 0, 0),
 				BackgroundTransparency = 1,
 				Font = FONT_MED,
 				Text = th.name,
-				TextSize = 14,
+				TextSize = 13,
 				TextColor3 = T.text,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				ZIndex = 62,
 			}, item)
 			if cur then
-				new("Frame", {
-					Size = UDim2.fromOffset(8, 8),
-					Position = UDim2.new(1, -18, 0.5, 0),
+				local onTag = new("TextLabel", {
+					Size = UDim2.fromOffset(34, 18),
+					Position = UDim2.new(1, -46, 0.5, 0),
 					AnchorPoint = Vector2.new(0, 0.5),
 					BackgroundColor3 = Color3.fromRGB(acc[1], acc[2], acc[3]),
 					BorderSizePixel = 0,
+					Font = FONT_BOLD,
+					Text = "ON",
+					TextSize = 11,
+					TextColor3 = T.text,
 					ZIndex = 62,
 				}, item)
+				new("UICorner", { CornerRadius = UDim.new(0, 5) }, onTag)
 			end
 			hover(item, { BackgroundColor3 = Color3.fromRGB(th.c[5][1], th.c[5][2], th.c[5][3]) }, { BackgroundColor3 = cur and Color3.fromRGB(th.c[6][1], th.c[6][2], th.c[6][3]) or T.button })
 			onTap(item, function()
