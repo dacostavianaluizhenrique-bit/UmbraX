@@ -8624,7 +8624,6 @@ pcall(function()
 	end
 	Fight.bootPersist = tostring(Fight.autoTrainOn) .. " (settings file)"
 end)
-end)
 -- AUTO CHARGE resume: same transient-marker-first logic as Auto Train (marker survives the hop, the
 -- getgenv payload flag is only a same-VM backup). Cleared at build-end once the ac worker is running.
 pcall(function()
@@ -8711,7 +8710,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.9",
+		version = "v20.10",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11664,7 +11663,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.9",
+		version = "v20.10",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
