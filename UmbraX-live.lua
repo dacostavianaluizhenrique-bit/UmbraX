@@ -1621,14 +1621,22 @@ local function makeTabbed(frame, body, tabs)
 		BackgroundColor3 = Color3.fromRGB(28, 28, 33),
 		BackgroundTransparency = 0.35,
 		BorderSizePixel = 0,
-		Text = "☰",
-		Font = FONT_BOLD,
-		TextSize = 16,
-		TextColor3 = T.sub,
+		Text = "",
 		AutoButtonColor = false,
 		ZIndex = 3,
 	}, handle)
 	new("UICorner", { CornerRadius = UDim.new(0, 7) }, tabToggle)
+	-- drawn 3-line hamburger icon (Gotham has no U+2630 glyph - the text version showed a hollow box)
+	for i, dy in ipairs({ -4, 0, 4 }) do
+		new("Frame", {
+			Size = UDim2.new(0, 12, 0, 2),
+			Position = UDim2.new(0.5, 0, 0.5, dy),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundColor3 = Color3.fromRGB(196, 196, 206),
+			BorderSizePixel = 0,
+			ZIndex = 4,
+		}, tabToggle)
+	end
 	hover(tabToggle, { BackgroundTransparency = 0, TextColor3 = T.text }, { BackgroundTransparency = 0.35, TextColor3 = T.sub })
 	local function setCollapsed(on)
 		collapsed = on
@@ -8954,7 +8962,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.21",
+		version = "v20.22",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11886,7 +11894,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.21",
+		version = "v20.22",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
