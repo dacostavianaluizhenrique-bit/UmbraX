@@ -8781,7 +8781,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.13",
+		version = "v20.14",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -10139,6 +10139,7 @@ local TRAIN_FORMS = {
 -- pauses its presses, it never stops. no-best/errored both count as ready (train in whatever form).
 function Fight.trainingFormGate()
 	if not Fight.trainFormOn then
+		Fight.atFormEquipped = nil
 		return true, nil
 	end
 	local best, bestWall
@@ -10172,18 +10173,24 @@ function Fight.trainingFormGate()
 		active = am and am.Value or nil
 	end)
 	if active == best then
+		Fight.atFormEquipped = best
 		return true, best
 	end
-	-- re-request Equip+tap at most every 4 s: Equip(modeKey) is the game's own command; the tap is the
-	-- B key through the dispatcher = the mobile-transform path proven in the 9-button bench
+	-- re-request at most every 4 s. Equip ONLY if the wanted mode is not already the equipped one -
+	-- re-equipping an already-equipped mode toggles it off then on, which is the delay he saw. If it is
+	-- already equipped we just tap B to activate.
 	local now = os.clock()
 	if not Fight.atFormAt or now - Fight.atFormAt >= 4 then
 		Fight.atFormAt = now
+		local needEquip = Fight.atFormEquipped ~= best
+		Fight.atFormEquipped = best
 		task.spawn(function()
-			pcall(function()
-				require(game:GetService("ReplicatedStorage").Modules.Library.Network):InvokeServer("Equip", best)
-			end)
-			task.wait(0.5)
+			if needEquip then
+				pcall(function()
+					require(game:GetService("ReplicatedStorage").Modules.Library.Network):InvokeServer("Equip", best)
+				end)
+				task.wait(0.5)
+			end
 			local f, s = Fight.dispatcher()
 			local key = Fight.controlKey("Transform")
 			if f and key ~= nil then
@@ -11706,7 +11713,7 @@ end
 		Size = UDim2.new(1, 0, 0, 16),
 		BackgroundTransparency = 1,
 		Font = FONT,
-		Text = "UmbraX v20.13",
+		Text = "UmbraX v20.14",
 		TextSize = 10,
 		TextColor3 = T.ghost,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -11714,7 +11721,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.13",
+		version = "v20.14",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
