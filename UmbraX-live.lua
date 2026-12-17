@@ -1713,7 +1713,7 @@ local function makeTabbed(frame, body, tabs)
 			accents[nm].BackgroundTransparency = on and 0 or 1
 		end
 		if labels[nm] then
-			labels[nm].TextColor3 = on and Color3.fromRGB(240, 240, 245) or Color3.fromRGB(122, 122, 132)
+			labels[nm].TextColor3 = T.text
 		end
 	end
 	-- SLIDE by moving the whole ScrollingFrame ("Scroll"), NOT the individual rows: the rows live under a
@@ -1818,7 +1818,7 @@ local function makeTabbed(frame, body, tabs)
 			Text = t.label,
 			Font = FONT_MED,
 			TextSize = 12,
-			TextColor3 = Color3.fromRGB(122, 122, 132),
+			TextColor3 = T.text,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			ZIndex = 4,
 		}, b)
@@ -2007,7 +2007,7 @@ local function makeWindow(cfg)
 			Font = FONT_MED,
 			Text = cfg.version,
 			TextSize = 10,
-			TextColor3 = T.sub,
+			TextColor3 = T.text,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			ZIndex = 3,
 		}, handle)
@@ -9352,7 +9352,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.46",
+		version = "v20.47",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12294,7 +12294,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.46",
+		version = "v20.47",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
