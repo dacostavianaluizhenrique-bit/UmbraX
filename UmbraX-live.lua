@@ -1541,8 +1541,14 @@ local function makeTabbed(frame, body, tabs)
 			labels[nm].TextColor3 = on and Color3.fromRGB(240, 240, 245) or Color3.fromRGB(122, 122, 132)
 		end
 	end
+	-- SLIDE by moving the whole ScrollingFrame ("Scroll"), NOT the individual rows: the rows live under a
+	-- UIListLayout, which re-writes their Position every layout tick, so a per-row Position tween is snapped
+	-- back (that's why it was only fading). The Scroll frame itself is a plain child of body, so its Position
+	-- tween holds. body has ClipsDescendants, so the block reads as sliding in from the left / out to the right.
 	local SLIDE = 300
 	local slideTok = 0
+	local cont = body and body:FindFirstChild("Scroll") or nil
+	local basePos = cont and cont.Position
 	local function applyTab(name, instant)
 		-- re-clicking the tab you're already on does nothing (his: "it wont work if i click on the tab i am
 		-- already at"); instant = first build still lays the rows out.
@@ -1554,50 +1560,42 @@ local function makeTabbed(frame, body, tabs)
 		for nm in pairs(btns) do
 			styleBtn(nm, nm == name)
 		end
-		slideTok = slideTok + 1
-		local myTok = slideTok
-		if instant or not prev then
+		if instant or not prev or not cont then
 			for _, r in ipairs(rows) do
 				r.row.Visible = (r.tab == name)
 			end
 			return
 		end
-		local inRows, outRows = {}, {}
-		for _, r in ipairs(rows) do
-			if r.tab == name then
-				inRows[#inRows + 1] = r.row
-			elseif r.tab == prev and r.row.Visible then
-				outRows[#outRows + 1] = r.row
+		slideTok = slideTok + 1
+		local myTok = slideTok
+		-- phase 1: slide the current block OUT to the right + fade
+		pcall(function()
+			tw(cont, 0.14, { Position = basePos + UDim2.fromOffset(SLIDE, 0) })
+			for _, r in ipairs(rows) do
+				if r.tab == prev and r.row.Visible then
+					tabFade(r.row, 1, 0.14)
+				end
 			end
-		end
-		-- SLIDE OUT to the right (and fade). Changing a row's Position does NOT re-run UIListLayout, so the
-		-- tween holds while this phase plays.
-		for _, row in ipairs(outRows) do
-			tw(row, 0.16, { Position = row.Position + UDim2.fromOffset(SLIDE, 0) })
-			tabFade(row, 1, 0.16)
-		end
-		-- swap visibility in ONE frame (both tabs never sit in the layout at once = no flicker), incoming
-		-- start hidden-but-laid-out, then after the layout settles SLIDE IN from the left, synced.
-		task.delay(0.16, function()
+		end)
+		-- phase 2: swap which tab is visible in ONE frame (both tabs never share the layout = no flicker),
+		-- then snap the block to the LEFT edge (hidden) and slide it back to rest + fade IN, synced.
+		task.delay(0.14, function()
 			if myTok ~= slideTok then
 				return
 			end
-			for _, row in ipairs(outRows) do
-				row.Visible = false
-			end
-			for _, row in ipairs(inRows) do
-				row.Visible = true
-				tabHidden(row)
-			end
-			task.delay(0.05, function()
-				if myTok ~= slideTok then
-					return
+			for _, r in ipairs(rows) do
+				r.row.Visible = (r.tab == name)
+				if r.row.Visible then
+					tabHidden(r.row)
 				end
-				for _, row in ipairs(inRows) do
-					local p0 = row.Position
-					row.Position = p0 + UDim2.fromOffset(-SLIDE, 0)
-					tw(row, 0.18, { Position = p0 })
-					tabFade(row, 0, 0.18)
+			end
+			pcall(function()
+				cont.Position = basePos + UDim2.fromOffset(-SLIDE, 0)
+				tw(cont, 0.18, { Position = basePos })
+				for _, r in ipairs(rows) do
+					if r.tab == name then
+						tabFade(r.row, 0, 0.18)
+					end
 				end
 			end)
 		end)
@@ -9139,7 +9137,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.26",
+		version = "v20.27",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12071,7 +12069,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.26",
+		version = "v20.27",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
