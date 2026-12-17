@@ -747,11 +747,41 @@ function UMBRA_THEME.set(idx)
 			map[umbraKey(umbraRGB(fc))] = umbraRGB(tc)
 		end
 	end
-	-- repaint the live window by value substitution (GuiObject bg, UIStroke color, gradient stops)
+	-- align T FIRST so the role-based repaint below reads the new shades (text/sub/white stay constant)
+	pcall(function()
+		local c = toP.c
+		T.surface = umbraRGB(c[1])
+		T.chrome = umbraRGB(c[2])
+		T.rail = umbraRGB(c[3])
+		T.panel = umbraRGB(c[4])
+		T.panelHi = umbraRGB(c[5])
+		T.tabActive = umbraRGB(c[6])
+		T.stroke = umbraRGB(c[7])
+		T.button = umbraRGB(c[8])
+		T.accent = umbraRGB(c[9])
+		T.gradTop = umbraRGB(c[10])
+		T.gradBot = umbraRGB(c[11])
+		T.ghost = umbraRGB(c[12])
+		T.bg = umbraRGB(c[13])
+		T.black = umbraRGB(c[13])
+	end)
+	-- repaint the live window: DETERMINISTIC by role attribute (tags set at creation), with the value-match
+	-- as a fallback for anything untagged. A tagged element is forced to its role's live color, so the row
+	-- cards / buttons can no longer be missed the way the pure value-match missed them.
 	if UMBRA_THEME.window then
 		pcall(function()
 			for _, d in ipairs(UMBRA_THEME.window:GetDescendants()) do
-				if d:IsA("GuiObject") then
+				local role = d:GetAttribute("theme")
+				if role then
+					local col = T[role]
+					if col then
+						if d:IsA("UIStroke") then
+							d.Color = col
+						else
+							d.BackgroundColor3 = col
+						end
+					end
+				elseif d:IsA("GuiObject") then
 					local m = map[umbraKey(d.BackgroundColor3)]
 					if m then d.BackgroundColor3 = m end
 				elseif d:IsA("UIStroke") then
@@ -773,26 +803,7 @@ function UMBRA_THEME.set(idx)
 			end
 		end)
 	end
-	-- align T so future hover/recreate tweens and styleTab use the new shades (text/sub/white stay constant)
-	pcall(function()
-		local c = toP.c
-		T.surface = umbraRGB(c[1])
-		T.chrome = umbraRGB(c[2])
-		T.rail = umbraRGB(c[3])
-		T.panel = umbraRGB(c[4])
-		T.panelHi = umbraRGB(c[5])
-		T.tabActive = umbraRGB(c[6])
-		T.stroke = umbraRGB(c[7])
-		T.button = umbraRGB(c[8])
-		T.accent = umbraRGB(c[9])
-		T.gradTop = umbraRGB(c[10])
-		T.gradBot = umbraRGB(c[11])
-		T.ghost = umbraRGB(c[12])
-		T.bg = umbraRGB(c[13])
-		T.black = umbraRGB(c[13])
-	end)
-	-- deterministic re-skin of the parts a value-match might not reach: the title wordmark gradient and the
-	-- whole tab rail (re-runs the tab styling from the updated T).
+	-- deterministic re-skin of the tab rail + the title wordmark gradient
 	if UMBRA_THEME.titleGrad then
 		pcall(function()
 			UMBRA_THEME.titleGrad.Color = ColorSequence.new({
@@ -829,7 +840,7 @@ local function noteWarning(text)
 	end
 end
 
-local function new(class, props, parent)
+local function new(class, props, parent, themeRole)
 	local obj = Instance.new(class)
 	if props then
 		for key, value in pairs(props) do
@@ -843,6 +854,14 @@ local function new(class, props, parent)
 	end
 	if parent then
 		obj.Parent = parent
+	end
+	-- themeRole tags an element so a theme change recolors it DETERMINISTICALLY (by role, not by guessing
+	-- from its current color). Without this, the value-match repaint can miss elements whose exact color
+	-- drifted (hover, transparency), which is why the row cards stayed black.
+	if themeRole then
+		pcall(function()
+			obj:SetAttribute("theme", themeRole)
+		end)
 	end
 	return obj
 end
@@ -1638,7 +1657,7 @@ local function makeTabbed(frame, body, tabs)
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 		ZIndex = 2,
-	}, frame)
+	}, frame, "rail")
 	new("UICorner", { CornerRadius = UDim.new(0, 12) }, rail)
 	new("Frame", {
 		Size = UDim2.new(0, 1, 1, 0),
@@ -1685,6 +1704,11 @@ local function makeTabbed(frame, body, tabs)
 		-- already at"); instant = first build still lays the rows out.
 		if current == name and not instant then
 			return
+		end
+		-- the theme dropdown lives on the window (not in the tab layout), so it must be dismissed when the
+		-- user leaves the Settings tab, or it floats over whatever tab they switch to
+		if UMBRA_THEME.closeMenu then
+			pcall(UMBRA_THEME.closeMenu)
 		end
 		local prev = current
 		current = name
@@ -1809,7 +1833,7 @@ local function makeTabbed(frame, body, tabs)
 		Text = "",
 		AutoButtonColor = false,
 		ZIndex = 3,
-	}, handle)
+	}, handle, "button")
 	new("UICorner", { CornerRadius = UDim.new(0, 7) }, tabToggle)
 	-- drawn 3-line hamburger icon (Gotham has no U+2630 glyph - the text version showed a hollow box)
 	for i, dy in ipairs({ -4, 0, 4 }) do
@@ -1870,9 +1894,9 @@ local function makeWindow(cfg)
 		ClipsDescendants = true,
 		Active = true,
 		ZIndex = 1,
-	}, gui)
+	}, gui, "surface")
 	local winCorner = new("UICorner", { CornerRadius = UDim.new(0, 12) }, win)
-	local winStroke = new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.1 }, win)
+	local winStroke = new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.1 }, win, "stroke")
 	-- no UIGradient and no translucent chrome: on Delta a gradient can fail and a 0.4 handle renders
 	-- as a grey band behind the panel, which reads as a leftover shadow
 
@@ -1884,7 +1908,7 @@ local function makeWindow(cfg)
 		BorderSizePixel = 0,
 		Active = true,
 		ZIndex = 2,
-	}, win)
+	}, win, "chrome")
 	-- the handle sits on top of the window, so without its own corner it paints square corners over
 	-- the rounded ones (his screenshot: sharp top-left and top-right)
 	new("UICorner", { CornerRadius = UDim.new(0, 12) }, handle)
@@ -1975,7 +1999,7 @@ local function makeWindow(cfg)
 			TextColor3 = T.sub,
 			AutoButtonColor = false,
 			ZIndex = 3,
-		}, handle)
+		}, handle, "button")
 		new("UICorner", { CornerRadius = UDim.new(0, 7) }, b)
 		hover(b, { BackgroundTransparency = 0, TextColor3 = T.text }, { BackgroundTransparency = 0.35, TextColor3 = T.sub })
 		return b
@@ -9291,7 +9315,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.32",
+		version = "v20.33",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9325,9 +9349,9 @@ local buildOk, buildErr = pcall(function()
 			BackgroundColor3 = T.panel,
 			BorderSizePixel = 0,
 			LayoutOrder = order,
-		}, list)
+		}, list, "panel")
 		new("UICorner", { CornerRadius = UDim.new(0, 8) }, r)
-		new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.35 }, r)
+		new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.35 }, r, "stroke")
 		return r
 	end
 
@@ -12226,7 +12250,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.32",
+		version = "v20.33",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -12374,9 +12398,9 @@ end
 		BackgroundColor3 = T.panel,
 		BorderSizePixel = 0,
 		LayoutOrder = 20,
-	}, list)
+	}, list, "panel")
 	new("UICorner", { CornerRadius = UDim.new(0, 8) }, settingsRow)
-	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.35 }, settingsRow)
+	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.35 }, settingsRow, "stroke")
 	tabs.tag(settingsRow, "settings")
 	new("TextLabel", {
 		Size = UDim2.new(1, -170, 0, 13),
@@ -12400,17 +12424,17 @@ end
 		TextColor3 = T.text,
 		AutoButtonColor = false,
 		ZIndex = 3,
-	}, settingsRow)
+	}, settingsRow, "button")
 	new("UICorner", { CornerRadius = UDim.new(0, 8) }, themeBtn)
-	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.25 }, themeBtn)
+	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.25 }, themeBtn, "stroke")
 	hover(themeBtn, { BackgroundColor3 = T.panelHi }, { BackgroundColor3 = T.button })
 	-- dropdown: compact, X-CENTRED over the body, opens BELOW the opener (never covers it), and SCROLLS.
 	-- Reveals top-to-bottom (height tweens 0 -> MENU_H) and closes the reverse. Each row shows its accent
 	-- swatch; the current preset gets an accent border + dot and a tinted fill.
 	local themeOpen = false
-	local MENU_W = 250
+	local MENU_W = 268
 	local ROW_H = 34
-	local MENU_H = 8 + 3 * ROW_H + 2 * 6 + 8
+	local MENU_H = 8 + 3 * ROW_H + 2 * 6 + 8 + 16
 	local function refreshThemeBtn()
 		themeBtn.Text = UMBRA_THEME.nameOf(UMBRA_THEME.current) .. (themeOpen and "    ^" or "    v")
 	end
@@ -12442,7 +12466,7 @@ end
 		refreshThemeBtn()
 		local m = new("ScrollingFrame", {
 			Size = UDim2.fromOffset(MENU_W, 0),
-			Position = UDim2.new(0.5, 49, 0, 104),
+			Position = UDim2.new(0.5, 49, 0, 100),
 			AnchorPoint = Vector2.new(0.5, 0),
 			BackgroundColor3 = T.chrome,
 			BackgroundTransparency = 1,
@@ -12451,13 +12475,14 @@ end
 			ClipsDescendants = true,
 			ScrollBarThickness = 3,
 			ScrollBarImageColor3 = T.ghost,
+			ScrollBarImageTransparency = 0.3,
 			CanvasSize = UDim2.new(),
 			AutomaticCanvasSize = Enum.AutomaticSize.Y,
 			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ZIndex = 60,
 		}, win.win)
 		themeMenu = m
-		new("UICorner", { CornerRadius = UDim.new(0, 12) }, m)
+		new("UICorner", { CornerRadius = UDim.new(0, 10) }, m)
 		local ms = new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 1 }, m)
 		new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, m)
 		new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, m)
@@ -12523,6 +12548,7 @@ end
 		end)
 	end
 	onTap(themeBtn, openThemeMenu, nil, true)
+	UMBRA_THEME.closeMenu = closeThemeMenu
 	-- FINAL SWITCH SYNC: after UmbraLoad + marker/genv resume + all worker re-arms, repaint EVERY toggle
 	-- from its now-authoritative flag, so the panel can never show a stale OFF after a hop reload.
 	for _, fn in ipairs(UMBRA_SYNC) do
