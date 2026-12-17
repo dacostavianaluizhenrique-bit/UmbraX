@@ -674,6 +674,14 @@ local T = {
 	ghost = Color3.fromRGB(72, 72, 80),
 	white = Color3.fromRGB(236, 236, 242),
 	black = Color3.fromRGB(10, 10, 12),
+	-- theme slots (kept in sync by UMBRA_THEME.set; base values equal the build literals so the live
+	-- value-substitution repaint matches them)
+	surface = Color3.fromRGB(14, 14, 17),
+	chrome = Color3.fromRGB(17, 17, 21),
+	rail = Color3.fromRGB(9, 9, 12),
+	tabActive = Color3.fromRGB(25, 25, 32),
+	button = Color3.fromRGB(28, 28, 33),
+	accent = Color3.fromRGB(126, 104, 255),
 }
 
 local FONT = Enum.Font.Gotham
@@ -695,17 +703,17 @@ UMBRA_THEME = {
 			{14,14,17},{17,17,21},{9,9,12},{17,17,20},{25,25,30},{25,25,32},{40,40,46},{28,28,33},
 			{126,104,255},{139,123,255},{91,200,255},{72,72,80},{10,10,12} } },
 		{ name = "Crimson", c = {
-			{22,11,13},{28,13,16},{15,7,9},{27,13,16},{38,18,23},{46,20,26},{74,34,42},{64,24,32},
-			{242,74,96},{255,112,126},{255,66,124},{104,48,58},{18,9,11} } },
+			{28,14,18},{34,16,21},{24,11,14},{32,16,20},{48,22,28},{84,24,40},{96,42,52},{66,24,34},
+			{242,74,96},{255,112,126},{255,66,124},{126,54,68},{22,11,14} } },
 		{ name = "Cyan", c = {
-			{11,17,22},{14,21,27},{8,13,17},{14,21,26},{20,30,38},{24,36,46},{36,62,78},{24,40,52},
-			{74,204,255},{126,232,255},{70,152,255},{50,84,102},{9,15,20} } },
+			{13,21,29},{16,26,36},{11,19,28},{15,25,35},{22,38,54},{24,72,102},{42,80,110},{28,54,78},
+			{74,204,255},{126,232,255},{70,152,255},{56,98,132},{11,19,28} } },
 		{ name = "Emerald", c = {
-			{11,20,16},{14,24,20},{8,15,12},{14,24,19},{21,34,27},{25,42,33},{40,72,55},{26,44,34},
-			{74,232,152},{132,255,182},{70,255,206},{52,92,70},{9,17,13} } },
+			{13,23,19},{16,27,23},{11,21,17},{15,27,22},{24,44,35},{26,82,58},{46,92,70},{30,62,48},
+			{74,232,152},{132,255,182},{70,255,206},{58,110,88},{11,21,17} } },
 		{ name = "Solar", c = {
-			{22,17,9},{28,22,12},{15,12,7},{28,22,13},{40,30,17},{48,36,20},{78,60,34},{58,42,22},
-			{255,182,72},{255,212,124},{255,150,60},{104,80,44},{18,14,9} } },
+			{28,22,12},{34,26,15},{24,18,10},{32,25,15},{50,38,22},{92,64,26},{108,82,44},{72,52,24},
+			{255,182,72},{255,212,124},{255,150,60},{128,98,54},{22,17,9} } },
 	},
 }
 function UMBRA_THEME.nameOf(idx)
@@ -762,16 +770,21 @@ function UMBRA_THEME.set(idx)
 			end
 		end)
 	end
-	-- align T so future hover/recreate tweens use the new shades (text/sub/white are constant slots)
+	-- align T so future hover/recreate tweens and styleTab use the new shades (text/sub/white stay constant)
 	pcall(function()
 		local c = toP.c
+		T.surface = umbraRGB(c[1])
+		T.chrome = umbraRGB(c[2])
+		T.rail = umbraRGB(c[3])
 		T.panel = umbraRGB(c[4])
 		T.panelHi = umbraRGB(c[5])
+		T.tabActive = umbraRGB(c[6])
 		T.stroke = umbraRGB(c[7])
+		T.button = umbraRGB(c[8])
+		T.accent = umbraRGB(c[9])
 		T.ghost = umbraRGB(c[12])
 		T.bg = umbraRGB(c[13])
 		T.black = umbraRGB(c[13])
-		T.accent = umbraRGB(c[9])
 	end)
 	UMBRA_THEME.current = idx
 	Fight.themeIdx = idx
@@ -1603,7 +1616,7 @@ local function makeTabbed(frame, body, tabs)
 		Name = "TabRail",
 		Size = UDim2.new(0, RAILW, 1, -36),
 		Position = UDim2.new(0, 0, 0, 36),
-		BackgroundColor3 = Color3.fromRGB(9, 9, 12),
+		BackgroundColor3 = T.rail,
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 		ZIndex = 2,
@@ -1631,9 +1644,10 @@ local function makeTabbed(frame, body, tabs)
 		if not b then
 			return
 		end
-		b.BackgroundColor3 = on and Color3.fromRGB(25, 25, 32) or Color3.fromRGB(9, 9, 12)
+		b.BackgroundColor3 = on and T.tabActive or T.rail
 		b.BackgroundTransparency = on and 0 or 1
 		if accents[nm] then
+			accents[nm].BackgroundColor3 = T.accent
 			accents[nm].BackgroundTransparency = on and 0 or 1
 		end
 		if labels[nm] then
@@ -1703,7 +1717,7 @@ local function makeTabbed(frame, body, tabs)
 		local b = new("TextButton", {
 			Size = UDim2.new(1, -8, 0, 42),
 			Position = UDim2.new(0, 4, 0, 8 + (i - 1) * 46),
-			BackgroundColor3 = Color3.fromRGB(9, 9, 12),
+			BackgroundColor3 = T.rail,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Text = "",
@@ -1712,9 +1726,9 @@ local function makeTabbed(frame, body, tabs)
 		}, rail)
 		new("UICorner", { CornerRadius = UDim.new(0, 8) }, b)
 		local accent = new("Frame", {
-			Size = UDim2.new(0, 2, 1, -14),
+			Size = UDim2.new(0, 3, 1, -14),
 			Position = UDim2.new(0, 0, 0, 7),
-			BackgroundColor3 = Color3.fromRGB(126, 104, 255),
+			BackgroundColor3 = T.accent,
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			ZIndex = 4,
@@ -1763,7 +1777,7 @@ local function makeTabbed(frame, body, tabs)
 		Size = UDim2.fromOffset(24, 24),
 		Position = UDim2.new(0, 6, 0.5, 0),
 		AnchorPoint = Vector2.new(0, 0.5),
-		BackgroundColor3 = Color3.fromRGB(28, 28, 33),
+		BackgroundColor3 = T.button,
 		BackgroundTransparency = 0.35,
 		BorderSizePixel = 0,
 		Text = "",
@@ -1923,7 +1937,7 @@ local function makeWindow(cfg)
 			Size = UDim2.fromOffset(26, 26),
 			Position = UDim2.new(1, rightOffset, 0.5, 0),
 			AnchorPoint = Vector2.new(0, 0.5),
-			BackgroundColor3 = Color3.fromRGB(28, 28, 33),
+			BackgroundColor3 = T.button,
 			BackgroundTransparency = 0.35,
 			BorderSizePixel = 0,
 			Text = glyph,
@@ -2183,7 +2197,7 @@ local function makeWindow(cfg)
 			local b = new("TextButton", {
 				Size = UDim2.new(0.5, -20, 0, 34),
 				Position = UDim2.new(isLeft and 0 or 0.5, isLeft and 14 or 6, 1, -46),
-				BackgroundColor3 = Color3.fromRGB(28, 28, 33),
+				BackgroundColor3 = T.button,
 				BorderSizePixel = 0,
 				Text = text,
 				Font = FONT_BOLD,
@@ -2194,7 +2208,7 @@ local function makeWindow(cfg)
 			}, card)
 			new("UICorner", { CornerRadius = UDim.new(0, 8) }, b)
 			new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.3 }, b)
-			hover(b, { BackgroundColor3 = T.panelHi }, { BackgroundColor3 = Color3.fromRGB(28, 28, 33) })
+			hover(b, { BackgroundColor3 = T.panelHi }, { BackgroundColor3 = T.button })
 			onTap(b, cb, nil, true)
 			return b
 		end
@@ -9243,7 +9257,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.28",
+		version = "v20.29",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12177,7 +12191,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.28",
+		version = "v20.29",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -12335,78 +12349,122 @@ end
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, settingsRow)
 	local themeBtn = new("TextButton", {
-		Size = UDim2.new(0, 150, 0, 26),
-		Position = UDim2.new(1, -10, 0.5, 0),
+		Size = UDim2.new(0, 150, 0, 30),
+		Position = UDim2.new(1, -12, 0.5, 0),
 		AnchorPoint = Vector2.new(1, 0.5),
-		BackgroundColor3 = Color3.fromRGB(28, 28, 33),
+		BackgroundColor3 = T.button,
 		BorderSizePixel = 0,
-		Text = UMBRA_THEME.nameOf(UMBRA_THEME.current) .. "  v",
+		Text = UMBRA_THEME.nameOf(UMBRA_THEME.current) .. "   v",
 		Font = FONT_MED,
-		TextSize = 12,
+		TextSize = 13,
 		TextColor3 = T.text,
 		AutoButtonColor = false,
 		ZIndex = 3,
 	}, settingsRow)
 	new("UICorner", { CornerRadius = UDim.new(0, 8) }, themeBtn)
-	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.3 }, themeBtn)
+	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.25 }, themeBtn)
+	hover(themeBtn, { BackgroundColor3 = T.panelHi }, { BackgroundColor3 = T.button })
+	-- dropdown opens with a top-to-bottom reveal (menu height tweens 0 -> full while ClipsDescendants
+	-- uncovers each row) + a fade; sized to comfortably hold 5 readable rows inside the panel.
+	local MENU_W = 212
+	local MENU_H = 6 + #UMBRA_THEME.themes * 38 + (#UMBRA_THEME.themes - 1) * 6 + 6
 	local themeMenu = nil
 	local function closeThemeMenu()
-		if themeMenu and themeMenu.Parent then
-			themeMenu:Destroy()
+		if not themeMenu then
+			return
 		end
+		local m = themeMenu
 		themeMenu = nil
+		pcall(function()
+			tw(m, 0.14, { Size = UDim2.fromOffset(MENU_W, 0), BackgroundTransparency = 1 })
+		end)
+		task.delay(0.15, function()
+			pcall(function()
+				m:Destroy()
+			end)
+		end)
 	end
 	local function openThemeMenu()
 		if themeMenu then
 			closeThemeMenu()
 			return
 		end
-		themeMenu = new("Frame", {
-			Size = UDim2.new(0, 158, 0, 16 * #UMBRA_THEME.themes + 12),
-			Position = UDim2.new(1, -164, 0, 64),
-			BackgroundColor3 = Color3.fromRGB(24, 24, 30),
+		local m = new("Frame", {
+			Size = UDim2.fromOffset(MENU_W, 0),
+			Position = UDim2.new(1, -MENU_W - 12, 0, 46),
+			BackgroundColor3 = T.chrome,
+			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Active = true,
-			ZIndex = 40,
+			ClipsDescendants = true,
+			ZIndex = 60,
 		}, win.win)
-		new("UICorner", { CornerRadius = UDim.new(0, 10) }, themeMenu)
-		new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.15 }, themeMenu)
-		new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, themeMenu)
-		new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, themeMenu)
+		themeMenu = m
+		new("UICorner", { CornerRadius = UDim.new(0, 12) }, m)
+		local ms = new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 1 }, m)
+		new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, m)
+		new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, m)
 		for i, th in ipairs(UMBRA_THEME.themes) do
+			local cur = (i == UMBRA_THEME.current)
 			local item = new("TextButton", {
-				Size = UDim2.new(1, 0, 0, 16),
-				BackgroundColor3 = (i == UMBRA_THEME.current) and Color3.fromRGB(40, 40, 50) or Color3.fromRGB(30, 30, 38),
-				BackgroundTransparency = 0.3,
+				Size = UDim2.new(1, 0, 0, 38),
+				BackgroundColor3 = cur and T.tabActive or T.button,
 				BorderSizePixel = 0,
-				Text = th.name,
-				Font = FONT_MED,
-				TextSize = 12,
-				TextColor3 = T.text,
-				TextXAlignment = Enum.TextXAlignment.Left,
+				Text = "",
 				AutoButtonColor = false,
 				LayoutOrder = i,
-				ZIndex = 41,
-			}, themeMenu)
-			new("UICorner", { CornerRadius = UDim.new(0, 6) }, item)
-			local accent = th.c[9]
-			new("Frame", {
-				Size = UDim2.fromOffset(10, 10),
-				Position = UDim2.new(0, 6, 0.5, 0),
+				ZIndex = 61,
+			}, m)
+			new("UICorner", { CornerRadius = UDim.new(0, 8) }, item)
+			new("UIStroke", { Color = cur and T.accent or T.stroke, Thickness = 1, Transparency = cur and 0.15 or 0.6 }, item)
+			local ac = th.c[9]
+			local sw = new("Frame", {
+				Size = UDim2.fromOffset(18, 18),
+				Position = UDim2.new(0, 12, 0.5, 0),
 				AnchorPoint = Vector2.new(0, 0.5),
-				BackgroundColor3 = Color3.fromRGB(accent[1], accent[2], accent[3]),
+				BackgroundColor3 = Color3.fromRGB(ac[1], ac[2], ac[3]),
 				BorderSizePixel = 0,
-				ZIndex = 42,
+				ZIndex = 62,
 			}, item)
-			local lbl = item
-			lbl.Text = "        " .. th.name
-			new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = (i == UMBRA_THEME.current) and 0.1 or 0.6 }, item)
+			new("UICorner", { CornerRadius = UDim.new(0, 5) }, sw)
+			new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.5 }, sw)
+			new("TextLabel", {
+				Size = UDim2.new(1, -58, 1, 0),
+				Position = UDim2.new(0, 38, 0, 0),
+				BackgroundTransparency = 1,
+				Font = FONT_MED,
+				Text = th.name,
+				TextSize = 13,
+				TextColor3 = T.text,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				ZIndex = 62,
+			}, item)
+			if cur then
+				new("TextLabel", {
+					Size = UDim2.fromOffset(18, 18),
+					Position = UDim2.new(1, -22, 0.5, 0),
+					AnchorPoint = Vector2.new(0, 0.5),
+					BackgroundTransparency = 1,
+					Font = FONT_BOLD,
+					Text = "OK",
+					TextSize = 11,
+					TextColor3 = T.accent,
+					ZIndex = 62,
+				}, item)
+			end
+			hover(item, { BackgroundColor3 = T.panelHi }, { BackgroundColor3 = cur and T.tabActive or T.button })
 			onTap(item, function()
 				UMBRA_THEME.set(i)
-				themeBtn.Text = UMBRA_THEME.nameOf(i) .. "  v"
+				themeBtn.Text = UMBRA_THEME.nameOf(i) .. "   v"
 				closeThemeMenu()
 			end, nil, true)
 		end
+		task.defer(function()
+			pcall(function()
+				tw(m, 0.2, { Size = UDim2.fromOffset(MENU_W, MENU_H), BackgroundTransparency = 0 })
+				tw(ms, 0.2, { Transparency = 0.15 })
+			end)
+		end)
 	end
 	onTap(themeBtn, openThemeMenu, nil, true)
 	-- FINAL SWITCH SYNC: after UmbraLoad + marker/genv resume + all worker re-arms, repaint EVERY toggle
