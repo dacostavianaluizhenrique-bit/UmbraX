@@ -1453,41 +1453,33 @@ end
 
 -- Chunk-level tab system: a left rail of icon tabs that fade the tagged rows in/out. Kept OUTSIDE the
 -- panel build function so it doesn't add to that function's local count (Luau 200-local limit).
-local function tabSetAlpha(row, a)
-	if row.BackgroundTransparency < 1 then
-		row.BackgroundTransparency = a
-	end
+-- Tab fade: animate ONLY the row card background, text, image and stroke. Never a label/icon's own
+-- BackgroundTransparency (they are meant to stay transparent - making them opaque showed gray boxes).
+local function tabHidden(row)
+	row.BackgroundTransparency = 1
 	for _, d in ipairs(row:GetDescendants()) do
-		if d:IsA("GuiObject") and d.BackgroundTransparency < 1 then
-			d.BackgroundTransparency = a
+		if d:IsA("TextLabel") or d:IsA("TextButton") then
+			d.TextTransparency = 1
 		end
-		if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.TextTransparency < 1 then
-			d.TextTransparency = a
+		if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+			d.ImageTransparency = 1
 		end
-		if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and d.ImageTransparency < 1 then
-			d.ImageTransparency = a
-		end
-		if d:IsA("UIStroke") and d.Transparency < 1 then
-			d.Transparency = a
+		if d:IsA("UIStroke") then
+			d.Transparency = 1
 		end
 	end
 end
-local function tabTweenAlpha(row, a, t)
+local function tabFade(row, a, t)
 	t = t or 0.16
-	if row.BackgroundTransparency < 1 then
-		tw(row, t, { BackgroundTransparency = a })
-	end
+	tw(row, t, { BackgroundTransparency = a })
 	for _, d in ipairs(row:GetDescendants()) do
-		if d:IsA("GuiObject") and d.BackgroundTransparency < 1 then
-			tw(d, t, { BackgroundTransparency = a })
-		end
-		if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.TextTransparency < 1 then
+		if d:IsA("TextLabel") or d:IsA("TextButton") then
 			tw(d, t, { TextTransparency = a })
 		end
-		if (d:IsA("ImageLabel") or d:IsA("ImageButton")) and d.ImageTransparency < 1 then
+		if d:IsA("ImageLabel") or d:IsA("ImageButton") then
 			tw(d, t, { ImageTransparency = a })
 		end
-		if d:IsA("UIStroke") and d.Transparency < 1 then
+		if d:IsA("UIStroke") then
 			tw(d, t, { Transparency = a })
 		end
 	end
@@ -1543,14 +1535,14 @@ local function makeTabbed(frame, body, tabs)
 			if r.tab == name then
 				r.row.Visible = true
 				if not instant then
-					tabSetAlpha(r.row, 1)
-					tabTweenAlpha(r.row, 0)
+					tabHidden(r.row)
+					tabFade(r.row, 0)
 				end
 			else
 				if instant then
 					r.row.Visible = false
 				elseif r.row.Visible then
-					tabTweenAlpha(r.row, 1)
+					tabFade(r.row, 1)
 					local tab = r.tab
 					task.delay(0.18, function()
 						if current ~= tab then
@@ -8949,7 +8941,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.17",
+		version = "v20.18",
 		size = Vector2.new(440, 300),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -11895,7 +11887,7 @@ end
 		Size = UDim2.new(1, 0, 0, 16),
 		BackgroundTransparency = 1,
 		Font = FONT,
-		Text = "UmbraX v20.17",
+		Text = "UmbraX v20.18",
 		TextSize = 10,
 		TextColor3 = T.ghost,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -11903,7 +11895,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.17",
+		version = "v20.18",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
