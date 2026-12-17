@@ -679,6 +679,105 @@ local T = {
 local FONT = Enum.Font.Gotham
 local FONT_MED = Enum.Font.GothamMedium
 local FONT_BOLD = Enum.Font.GothamBold
+
+-- ============================================================================
+-- THEME ENGINE. A preset is a COORDINATED palette, not one flat color: the window/handle/rail/cards take
+-- the hue's dark shades, button fills a mid shade, the tab accent + title gradient its bright form, and
+-- TEXT + the switch stay neutral so nothing looks garish. Switching = a live value-substitution repaint of
+-- the built window (no rebuild, no re-arming of any worker), persisted via settings.txt. Slot order MUST
+-- match UMBRA_THEME.base (which equals the literals the panel is built with): surface, chrome, rail,
+-- panel, panelHi, tabActive, stroke, button, accent, gradTop, gradBot, ghost, bg.
+UMBRA_THEME = {
+	current = 1,
+	window = nil, -- main panel ScreenGui, set by the build
+	themes = {
+		{ name = "Umbra Purple", c = {
+			{14,14,17},{17,17,21},{9,9,12},{17,17,20},{25,25,30},{25,25,32},{40,40,46},{28,28,33},
+			{126,104,255},{139,123,255},{91,200,255},{72,72,80},{10,10,12} } },
+		{ name = "Crimson", c = {
+			{22,11,13},{28,13,16},{15,7,9},{27,13,16},{38,18,23},{46,20,26},{74,34,42},{64,24,32},
+			{242,74,96},{255,112,126},{255,66,124},{104,48,58},{18,9,11} } },
+		{ name = "Cyan", c = {
+			{11,17,22},{14,21,27},{8,13,17},{14,21,26},{20,30,38},{24,36,46},{36,62,78},{24,40,52},
+			{74,204,255},{126,232,255},{70,152,255},{50,84,102},{9,15,20} } },
+		{ name = "Emerald", c = {
+			{11,20,16},{14,24,20},{8,15,12},{14,24,19},{21,34,27},{25,42,33},{40,72,55},{26,44,34},
+			{74,232,152},{132,255,182},{70,255,206},{52,92,70},{9,17,13} } },
+		{ name = "Solar", c = {
+			{22,17,9},{28,22,12},{15,12,7},{28,22,13},{40,30,17},{48,36,20},{78,60,34},{58,42,22},
+			{255,182,72},{255,212,124},{255,150,60},{104,80,44},{18,14,9} } },
+	},
+}
+function UMBRA_THEME.nameOf(idx)
+	local t = UMBRA_THEME.themes[idx]
+	return t and t.name or "Umbra Purple"
+end
+local function umbraKey(c)
+	return math.floor(c.R * 255 + 0.5) * 65536 + math.floor(c.G * 255 + 0.5) * 256 + math.floor(c.B * 255 + 0.5)
+end
+local function umbraRGB(t)
+	return Color3.fromRGB(t[1], t[2], t[3])
+end
+function UMBRA_THEME.set(idx)
+	idx = math.floor(tonumber(idx) or 1)
+	if idx < 1 then idx = 1 end
+	if idx > #UMBRA_THEME.themes then idx = #UMBRA_THEME.themes end
+	local fromP = UMBRA_THEME.themes[UMBRA_THEME.current]
+	local toP = UMBRA_THEME.themes[idx]
+	if not fromP or not toP then
+		return idx
+	end
+	-- map: each FROM-preset slot color -> the same slot's TO-preset color (all distinct within a palette,
+	-- so an on-screen color maps to exactly one target).
+	local map = {}
+	for i = 1, #toP.c do
+		local fc, tc = fromP.c[i], toP.c[i]
+		if fc and tc then
+			map[umbraKey(umbraRGB(fc))] = umbraRGB(tc)
+		end
+	end
+	-- repaint the live window by value substitution (GuiObject bg, UIStroke color, gradient stops)
+	if UMBRA_THEME.window then
+		pcall(function()
+			for _, d in ipairs(UMBRA_THEME.window:GetDescendants()) do
+				if d:IsA("GuiObject") then
+					local m = map[umbraKey(d.BackgroundColor3)]
+					if m then d.BackgroundColor3 = m end
+				elseif d:IsA("UIStroke") then
+					local m = map[umbraKey(d.Color)]
+					if m then d.Color = m end
+				elseif d:IsA("UIGradient") and d.Color then
+					local ks = d.Color.Keypoints
+					if ks and ks[1] and ks[#ks] then
+						local m1 = map[umbraKey(ks[1].Color)]
+						local m2 = map[umbraKey(ks[#ks].Color)]
+						if m1 or m2 then
+							d.Color = ColorSequence.new({
+								ColorSequenceKeypoint.new(ks[1].Time, m1 or ks[1].Color),
+								ColorSequenceKeypoint.new(ks[#ks].Time, m2 or ks[#ks].Color),
+							})
+						end
+					end
+				end
+			end
+		end)
+	end
+	-- align T so future hover/recreate tweens use the new shades (text/sub/white are constant slots)
+	pcall(function()
+		local c = toP.c
+		T.panel = umbraRGB(c[4])
+		T.panelHi = umbraRGB(c[5])
+		T.stroke = umbraRGB(c[7])
+		T.ghost = umbraRGB(c[12])
+		T.bg = umbraRGB(c[13])
+		T.black = umbraRGB(c[13])
+		T.accent = umbraRGB(c[9])
+	end)
+	UMBRA_THEME.current = idx
+	Fight.themeIdx = idx
+	pcall(UmbraSave)
+	return idx
+end
 local MONO = Enum.Font.Code
 
 -- tuning ---------------------------------------------------------------
@@ -1426,7 +1525,7 @@ end
 -- path as the splash background. Only the names actually used are fetched, and each is cached by isfile so
 -- the download happens once per device. Any file that fails just leaves that row text-only - never breaks.
 local ICONS_BASE = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/assets/icons/"
-local ICON_NAMES = { "aura", "bolt", "shield", "orb", "noplayer", "swords", "umbra", "umbra2", "combat", "farm", "troll" }
+local ICON_NAMES = { "aura", "bolt", "shield", "orb", "noplayer", "swords", "umbra", "umbra2", "combat", "farm", "troll", "gear" }
 local Icons = {}
 pcall(function()
 	if getcustomasset and game and game.HttpGet then
@@ -8845,6 +8944,7 @@ function UmbraSave()
 		string.format("trainform=%s", tostring(Fight.trainFormOn and true or false)),
 		string.format("partyspam=%s", tostring(Fight.partySpamOn and true or false)),
 		string.format("ultra=%s", tostring(Dodge.enabled and true or false)),
+		string.format("theme=%d", math.floor(Fight.themeIdx or UMBRA_THEME.current or 1)),
 	}
 	for k, v in pairs(Fight.cfg or {}) do
 		if type(v) ~= "table" and type(v) ~= "function" then
@@ -8930,6 +9030,12 @@ function UmbraLoad()
 	local d = tonumber(nums.avoidDist)
 	if d and d >= 20 and d <= 300 then
 		DODGE.avoidDist = d
+	end
+	if nums.theme then
+		local ti = math.floor(tonumber(nums.theme) or 1)
+		if ti >= 1 and ti <= 5 then
+			Fight.themeIdx = ti
+		end
 	end
 	for k, v in pairs(nums) do
 		if k:sub(1, 4) == "cfg_" then
@@ -9137,7 +9243,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.27",
+		version = "v20.28",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9154,11 +9260,13 @@ local buildOk, buildErr = pcall(function()
 	mainWin = win
 
 	local list = win.scroll
+	UMBRA_THEME.window = win.gui
 	-- left icon-tab rail; rows are tagged with their tab and faded on switch
 	local tabs = makeTabbed(win.win, win.body, {
 		{ name = "combat", label = "Combat", icon = "combat" },
 		{ name = "farm", label = "Farm", icon = "farm" },
 		{ name = "troll", label = "Troll", icon = "troll" },
+		{ name = "settings", label = "Settings", icon = "gear" },
 	})
 	local toggleState = { on = false }
 
@@ -12069,7 +12177,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.27",
+		version = "v20.28",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -12205,6 +12313,102 @@ end
 	-- anti-AFK: always on while the tool runs, no control - keeps the game's idle clock from ever
 	-- reaching the 900s AfkTeleportRequest that would hop us out of training
 	pcall(Fight.startAfkKeepAlive)
+	-- SETTINGS tab: a theme picker dropdown (5 coordinated presets). Lives in the scroll for layout, but the
+	-- open menu is parented to the WINDOW so the ScrollingFrame's ClipsDescendants never cuts it off.
+	local settingsRow = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 40),
+		BackgroundColor3 = T.panel,
+		BorderSizePixel = 0,
+		LayoutOrder = 20,
+	}, list)
+	new("UICorner", { CornerRadius = UDim.new(0, 8) }, settingsRow)
+	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.35 }, settingsRow)
+	tabs.tag(settingsRow, "settings")
+	new("TextLabel", {
+		Size = UDim2.new(1, -170, 0, 13),
+		Position = UDim2.new(0, 12, 0, 13),
+		BackgroundTransparency = 1,
+		Font = FONT_MED,
+		Text = "Theme",
+		TextSize = 13,
+		TextColor3 = T.text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, settingsRow)
+	local themeBtn = new("TextButton", {
+		Size = UDim2.new(0, 150, 0, 26),
+		Position = UDim2.new(1, -10, 0.5, 0),
+		AnchorPoint = Vector2.new(1, 0.5),
+		BackgroundColor3 = Color3.fromRGB(28, 28, 33),
+		BorderSizePixel = 0,
+		Text = UMBRA_THEME.nameOf(UMBRA_THEME.current) .. "  v",
+		Font = FONT_MED,
+		TextSize = 12,
+		TextColor3 = T.text,
+		AutoButtonColor = false,
+		ZIndex = 3,
+	}, settingsRow)
+	new("UICorner", { CornerRadius = UDim.new(0, 8) }, themeBtn)
+	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.3 }, themeBtn)
+	local themeMenu = nil
+	local function closeThemeMenu()
+		if themeMenu and themeMenu.Parent then
+			themeMenu:Destroy()
+		end
+		themeMenu = nil
+	end
+	local function openThemeMenu()
+		if themeMenu then
+			closeThemeMenu()
+			return
+		end
+		themeMenu = new("Frame", {
+			Size = UDim2.new(0, 158, 0, 16 * #UMBRA_THEME.themes + 12),
+			Position = UDim2.new(1, -164, 0, 64),
+			BackgroundColor3 = Color3.fromRGB(24, 24, 30),
+			BorderSizePixel = 0,
+			Active = true,
+			ZIndex = 40,
+		}, win.win)
+		new("UICorner", { CornerRadius = UDim.new(0, 10) }, themeMenu)
+		new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.15 }, themeMenu)
+		new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, themeMenu)
+		new("UIPadding", { PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, themeMenu)
+		for i, th in ipairs(UMBRA_THEME.themes) do
+			local item = new("TextButton", {
+				Size = UDim2.new(1, 0, 0, 16),
+				BackgroundColor3 = (i == UMBRA_THEME.current) and Color3.fromRGB(40, 40, 50) or Color3.fromRGB(30, 30, 38),
+				BackgroundTransparency = 0.3,
+				BorderSizePixel = 0,
+				Text = th.name,
+				Font = FONT_MED,
+				TextSize = 12,
+				TextColor3 = T.text,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				AutoButtonColor = false,
+				LayoutOrder = i,
+				ZIndex = 41,
+			}, themeMenu)
+			new("UICorner", { CornerRadius = UDim.new(0, 6) }, item)
+			local accent = th.c[9]
+			new("Frame", {
+				Size = UDim2.fromOffset(10, 10),
+				Position = UDim2.new(0, 6, 0.5, 0),
+				AnchorPoint = Vector2.new(0, 0.5),
+				BackgroundColor3 = Color3.fromRGB(accent[1], accent[2], accent[3]),
+				BorderSizePixel = 0,
+				ZIndex = 42,
+			}, item)
+			local lbl = item
+			lbl.Text = "        " .. th.name
+			new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = (i == UMBRA_THEME.current) and 0.1 or 0.6 }, item)
+			onTap(item, function()
+				UMBRA_THEME.set(i)
+				themeBtn.Text = UMBRA_THEME.nameOf(i) .. "  v"
+				closeThemeMenu()
+			end, nil, true)
+		end
+	end
+	onTap(themeBtn, openThemeMenu, nil, true)
 	-- FINAL SWITCH SYNC: after UmbraLoad + marker/genv resume + all worker re-arms, repaint EVERY toggle
 	-- from its now-authoritative flag, so the panel can never show a stale OFF after a hop reload.
 	for _, fn in ipairs(UMBRA_SYNC) do
@@ -12214,6 +12418,13 @@ end
 	pcall(function()
 		tabs.show("combat", true)
 	end)
+	-- apply the saved theme preset (base colors are what the panel was built with, so this repaints them)
+	if Fight.themeIdx and Fight.themeIdx > 1 then
+		pcall(function()
+			UMBRA_THEME.set(Fight.themeIdx)
+			themeBtn.Text = UMBRA_THEME.nameOf(Fight.themeIdx) .. "  v"
+		end)
+	end
 	genv.UmbraX = api
 	genv.UltraInstinct = nil
 
