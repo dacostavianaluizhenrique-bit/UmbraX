@@ -2041,7 +2041,7 @@ local function makeWindow(cfg)
 	new("UIPadding", {
 		PaddingTop = UDim.new(0, 10),
 		PaddingBottom = UDim.new(0, 10),
-		PaddingLeft = UDim.new(0, 17),
+		PaddingLeft = UDim.new(0, 9),
 		PaddingRight = UDim.new(0, 7),
 	}, body)
 
@@ -2065,6 +2065,7 @@ local function makeWindow(cfg)
 		new("UIPadding", {
 			PaddingTop = UDim.new(0, 2),
 			PaddingBottom = UDim.new(0, 8),
+			PaddingLeft = UDim.new(0, 8),
 			PaddingRight = UDim.new(0, 8),
 		}, scroll)
 		new("UIListLayout", {
@@ -9345,7 +9346,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.44",
+		version = "v20.45",
 		size = Vector2.new(440, 324),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -12280,7 +12281,7 @@ end
 	-- footer removed (version lives in the title bar only)
 
 	api = {
-		version = "v20.44",
+		version = "v20.45",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
