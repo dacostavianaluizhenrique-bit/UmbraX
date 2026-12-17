@@ -61,10 +61,14 @@ UMBRA_RESUME_ZENKAI = UMBRA_RESUME_ZENKAI or "UmbraX_az.txt"
 -- feature state is carried INSIDE the queued payload string itself. Every queue call overwrites
 -- getgenv.__umbraAutoTrainWanted / __umbraAutoChargeWanted; a single deferred load reads the final
 -- values after all queued payloads have run, so the newest state wins and we never double-build.
-local function umbraBuildPayload(state, chargeState, zenkaiState)
-	local sv = state and "true" or "false"
-	local cv = chargeState and "true" or "false"
-	local zv = zenkaiState and "true" or "false"
+local function umbraBuildPayload()
+	-- reads the GLOBAL Fight at CALL time (runtime), so it carries every toggle's last state across the
+	-- hop. Each becomes a getgenv flag the landing server reads to resume - the exact same autoload path
+	-- autoTrain/charge/zenkai already use, now applied to ALL buttons.
+	local f = (type(Fight) == "table") and Fight or {}
+	local function b(v)
+		return v and "true" or "false"
+	end
 	-- EPOCH GATE: every payload carries the time it was built (__umbraBootAtGen); a close stamps
 	-- (__umbraClosedAt). A loader on the landing server loads ONLY if no close is at-or-newer than
 	-- the newest boot intent. This survives queue ordering (boot payload runs before the cancel) and
@@ -72,16 +76,21 @@ local function umbraBuildPayload(state, chargeState, zenkaiState)
 	local builtAt = math.floor(os.time())
 	return table.concat({
 		"getgenv().__umbraBootAtGen = " .. tostring(builtAt),
-		"getgenv().__umbraAutoTrainWanted = " .. sv,
-		"getgenv().__umbraAutoChargeWanted = " .. cv,
-		"getgenv().__umbraAutoZenkaiWanted = " .. zv,
+		"getgenv().__umbraAutoTrainWanted = " .. b(f.autoTrainOn),
+		"getgenv().__umbraAutoChargeWanted = " .. b(f.rechargeOn),
+		"getgenv().__umbraAutoZenkaiWanted = " .. b(f.autoZenkaiOn),
+		"getgenv().__umbraBlastWanted = " .. b(f.blastOn),
+		"getgenv().__umbraPartyWanted = " .. b(f.partySpamOn),
+		"getgenv().__umbraFormWanted = " .. b(f.trainFormOn),
+		"getgenv().__umbraUltraWanted = " .. b(f.wantUltra),
+		"getgenv().__umbraAvoidWanted = " .. b(f.wantAvoid),
 		"if not getgenv().__umbraLoadPending then",
 		"  getgenv().__umbraLoadPending = true",
 		"  local dl = (task and task.delay) or spawn or task.spawn",
 		"  dl(0.4, function()",
 		"    getgenv().__umbraLoadPending = nil",
-		"    local c, b = getgenv().__umbraClosedAt, getgenv().__umbraBootAtGen",
-		"    if not (c and b and c >= b) then",
+		"    local c, b2 = getgenv().__umbraClosedAt, getgenv().__umbraBootAtGen",
+		"    if not (c and b2 and c >= b2) then",
 		"      pcall(function() loadstring(game:HttpGet('" .. UMBRA_RAW .. "', false))() end)",
 		"    else",
 		"      print('[UmbraX] hop after close skipped (not reloading)')",
@@ -96,9 +105,8 @@ function UmbraQueueResume(state)
 	end
 	local charge = (Fight and Fight.rechargeOn) and true or false
 	pcall(function()
-		queueteleport_func(umbraBuildPayload(state, charge, Fight and Fight.autoZenkaiOn))
-		print("[UmbraX] autoload payload re-queued with autotrain=" .. tostring(state and true or false)
-			.. " autocharge=" .. tostring(charge))
+		queueteleport_func(umbraBuildPayload())
+		print("[UmbraX] autoload payload re-queued (all toggles carried)")
 	end)
 end
 local function umbraArmRejoin(lp)
@@ -107,7 +115,7 @@ local function umbraArmRejoin(lp)
 	end
 	-- queue at boot with the CURRENT (restored) state, then re-arm on every teleport
 	pcall(function()
-		queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn, Fight and Fight.rechargeOn, Fight and Fight.autoZenkaiOn))
+		queueteleport_func(umbraBuildPayload())
 		print("[UmbraX] autoload payload queued at boot")
 	end)
 	if not lp then
@@ -118,7 +126,7 @@ local function umbraArmRejoin(lp)
 			if KeepInfYield and (not TeleportCheck) then
 				TeleportCheck = true
 				pcall(function()
-					queueteleport_func(umbraBuildPayload(Fight and Fight.autoTrainOn, Fight and Fight.rechargeOn, Fight and Fight.autoZenkaiOn))
+					queueteleport_func(umbraBuildPayload())
 					-- a teleport is happening: arm the transient marker for each feature that is on, so
 					-- the landing server resumes it (UmbraArmResume is defined later; it exists by now)
 					if Fight and Fight.autoTrainOn and type(UmbraArmResume) == "function" then
@@ -3661,6 +3669,10 @@ Fight.autoTrainOn = false   -- Training > Auto Train (trains the lowest stat)
 Fight.autoZenkaiOn = false  -- Training > Auto Zenkai (fires ZENKAI when all stats maxed)
 Fight.trainFormOn = false   -- Best Form: auto-train first transforms into the owned mode with the
                             -- highest Training multiplier (ownership = children of Stats.Mode)
+-- mirrors of the Dodge-local wanted-states, kept on the GLOBAL Fight so the autoload payload (built
+-- before local Dodge is in scope) can carry ultra instinct + avoid across a hop like every other toggle
+Fight.wantUltra = false
+Fight.wantAvoid = false
 Fight.blastNote = "auto blast off"
 Fight.note = "not scanning"
 Fight.wide = {}
@@ -8641,6 +8653,30 @@ pcall(function()
 	end
 	Fight.bootZenkaiPersist = resumed and "true" or tostring(Fight.autoZenkaiOn)
 end)
+-- EVERY remaining toggle resumes through the SAME autoload path: the queued payload set these getgenv
+-- flags on the landing server; if one is true, force the state ON (settings file already restored most,
+-- this is the cross-hop backup). Workers re-arm later in the boot-end resume block.
+pcall(function()
+	local okG, g = pcall(function() return getgenv() end)
+	if not (okG and type(g) == "table") then
+		return
+	end
+	if g.__umbraBlastWanted == true then
+		Fight.blastOn = true
+	end
+	if g.__umbraPartyWanted == true then
+		Fight.partySpamOn = true
+	end
+	if g.__umbraFormWanted == true then
+		Fight.trainFormOn = true
+	end
+	if g.__umbraUltraWanted == true then
+		Dodge.wantOn = true
+	end
+	if g.__umbraAvoidWanted == true then
+		Dodge.avoidEnabled = true
+	end
+end)
 
 -- sound + cross-server relaunch: both are probed, never assumed, and both say what they found
 Splash.step(64, "probing sound + auto-reload")
@@ -8665,7 +8701,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.5",
+		version = "v20.6",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -8758,6 +8794,8 @@ local buildOk, buildErr = pcall(function()
 	onTap(toggleClick, function()
 		toggleState.on = not toggleState.on
 		local on = toggleState.on
+		Fight.wantUltra = on
+		Dodge.wantOn = on
 		if on then
 			Dodge.arm()
 		else
@@ -8846,6 +8884,7 @@ local buildOk, buildErr = pcall(function()
 	onTap(avoidClick, function()
 		Dodge.avoidEnabled = not Dodge.avoidEnabled
 		local on = Dodge.avoidEnabled
+		Fight.wantAvoid = on
 		tw(avoidKnob, 0.16, {
 			Position = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0),
 			BackgroundColor3 = on and Color3.fromRGB(12, 12, 14) or Color3.fromRGB(110, 110, 120),
@@ -11393,8 +11432,10 @@ end
 		-- painted/intent/InputChanged juggling - that juggling is what twitched.
 		onTap(click, function()
 			local want = not (getOn() and true or false)
-			pcall(onToggle, want)
+			-- paint FIRST so the knob always answers the tap instantly, before any feature work (a worker
+			-- start/stop or a world-hop reload can otherwise lag or override the visual)
 			paint(want)
+			pcall(onToggle, want)
 			pcall(UmbraSave)
 		end)
 		return sub
@@ -11542,7 +11583,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.5",
+		version = "v20.6",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
