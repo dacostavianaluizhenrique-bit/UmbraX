@@ -5743,8 +5743,8 @@ local DODGE = {
 	scriptUrl = UMBRA_SCRIPT_URL or "",
 	smashHold = 0.08,    -- s the R key is held (Begin -> End)
 	trainKiEvery = 0.08, -- : s between Train Ki presses (nonstop Q)
-	combatEvery = 0.25,  -- : s between Train Combat presses (nonstop E)
-	combatHold = 0.08,   -- : s the E key is held (Begin -> End)
+	combatEvery = 0.08,  -- : s between Train Combat presses (nonstop E) - faster spam, own worker
+	combatHold = 0.04,   -- : s the E key is held (Begin -> End)
 	autoTrainEvery = 0.4, -- s between Auto Train re-evaluations of the lowest stat
 	teleportEvery = 15,   -- s minimum between Auto Train world teleports
 	zenkaiEvery = 3,      -- s cooldown between Auto Zenkai presses
@@ -8338,9 +8338,8 @@ Fight.beatConn = RunService.Heartbeat:Connect(function()
 	if Fight.trainKiOn then
 		pcall(Fight.trainKiBeat, now)
 	end
-	if Fight.trainCombatOn then
-		pcall(Fight.combatBeat, now)
-	end
+	-- Train Combat no longer beats here: it runs on its own spawned worker (Fight.startCombatLoop) so the
+	-- E spam isn't capped by this shared 0.1s gate. combatBeat is called from that loop only.
 	-- AUTO ZENKAI no longer beats here: the callback thread runs at low identity on Delta, where
 	-- instance reads and InvokeServer throw "lacking capability Plugin" inside pcall = silent death.
 	-- It has its own spawned worker loop now (Fight.startZenkaiLoop), started on toggle and at boot.
@@ -8701,7 +8700,7 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.6",
+		version = "v20.7",
 		size = Vector2.new(372, 284),
 		offset = Vector2.new(0, 0),
 		order = 9990,
@@ -9458,6 +9457,8 @@ end
 
 -- release any held E from Train Combat when switched off
 function Fight.stopCombat()
+	Fight.trainCombatOn = false
+	Fight.combatLoop = false
 	if Fight.combatWantEnd then
 		local k = Fight.combatWantEnd.key
 		Fight.combatWantEnd = nil
@@ -9625,6 +9626,10 @@ function Fight.combatBeat(now)
 		Fight.combatNote = "no combat key"
 		return
 	end
+	-- speed tracking: measure the ACTUAL gap between presses. If the smoothed gap drifts well above the
+	-- target, the spam is slowing (lag / animation lock / energy), so we flag it and re-assert the press.
+	local prev = Fight.combatLast or now
+	local gap = now - prev
 	Fight.combatLast = now
 	local ok = pcall(function()
 		f(s, nil, false, {
@@ -9634,8 +9639,33 @@ function Fight.combatBeat(now)
 		})
 	end)
 	if ok then
-		Fight.combatWantEnd = { key = key, at = now + (cfgB.combatHold or 0.08) }
+		Fight.combatWantEnd = { key = key, at = now + (cfgB.combatHold or 0.05) }
+		local target = cfgB.combatEvery or 0.1
+		Fight.combatGapEMA = (Fight.combatGapEMA or target) * 0.7 + gap * 0.3
+		Fight.combatRate = Fight.combatGapEMA > 0.01 and (1 / Fight.combatGapEMA) or 0
+		Fight.combatSlowing = Fight.combatGapEMA > target * 1.8
+		Fight.combatNote = string.format("E spam %.1f/s%s", Fight.combatRate,
+			Fight.combatSlowing and " - SLOWING" or "")
 	end
+end
+-- dedicated spawned worker for Train Combat so the E spam is NOT capped by the shared 0.1s heartbeat
+-- gate - it presses at cfg.combatEvery directly. Same spawned-loop pattern as auto-train/zenkai.
+function Fight.startCombatLoop()
+	if Fight.combatLoop then
+		return
+	end
+	Fight.combatLoop = true
+	task.spawn(function()
+		while Fight.trainCombatOn do
+			local ok, err = pcall(Fight.combatBeat, os.clock())
+			if not ok and os.clock() - (Fight.combatLoopErrAt or 0) > 3 then
+				Fight.combatLoopErrAt = os.clock()
+				print("[UmbraX] combat loop err: " .. tostring(err))
+			end
+			task.wait(math.min(0.04, (Fight.cfg and Fight.cfg.combatEvery) or 0.08))
+		end
+		Fight.combatLoop = false
+	end)
 end
 
 -- ===== AUTO TRAIN + AUTO ZENKAI (merged training) =====
@@ -9896,6 +9926,8 @@ function Fight.applyAutoTrainTarget(target)
 		Fight.trainCombatOn = wantE
 		if wantE then
 			Fight.combatLast = 0
+			Fight.combatGapEMA = nil
+			Fight.startCombatLoop()
 		else
 			pcall(Fight.stopCombat)
 		end
@@ -9999,7 +10031,11 @@ function Fight.autoTrainWork(now)
 		elseif not formReady then
 			Fight.autoTrainSub.Text = "transforming to " .. tostring(Fight.trainFormWant or "?") .. " first" .. agTxt
 		else
-			Fight.autoTrainSub.Text = "training " .. target .. " here" .. agTxt
+			local cTxt = ""
+			if Fight.trainCombatOn and Fight.combatRate and Fight.combatRate > 0 then
+				cTxt = string.format("  -  E %.1f/s%s", Fight.combatRate, Fight.combatSlowing and " SLOWING" or "")
+			end
+			Fight.autoTrainSub.Text = "training " .. target .. " here" .. agTxt .. cTxt
 		end
 	end
 end
@@ -11583,7 +11619,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.6",
+		version = "v20.7",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
