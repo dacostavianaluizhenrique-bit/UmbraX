@@ -1412,7 +1412,7 @@ end
 -- path as the splash background. Only the names actually used are fetched, and each is cached by isfile so
 -- the download happens once per device. Any file that fails just leaves that row text-only - never breaks.
 local ICONS_BASE = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/assets/icons/"
-local ICON_NAMES = { "aura", "bolt", "shield", "orb", "noplayer", "swords", "umbra", "umbra2" }
+local ICON_NAMES = { "aura", "bolt", "shield", "orb", "noplayer", "swords", "umbra", "umbra2", "combat", "farm", "troll" }
 local Icons = {}
 pcall(function()
 	if getcustomasset and game and game.HttpGet then
@@ -1449,6 +1449,161 @@ local function addRowIcon(row, name)
 		Image = asset,
 		ScaleType = Enum.ScaleType.Fit,
 	}, row)
+end
+
+-- Chunk-level tab system: a left rail of icon tabs that fade the tagged rows in/out. Kept OUTSIDE the
+-- panel build function so it doesn't add to that function's local count (Luau 200-local limit).
+local function tabSetAlpha(row, a)
+	row.BackgroundTransparency = a
+	for _, d in ipairs(row:GetDescendants()) do
+		if d:IsA("GuiObject") then
+			d.BackgroundTransparency = a
+		end
+		if d:IsA("TextLabel") or d:IsA("TextButton") then
+			d.TextTransparency = a
+		end
+		if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+			d.ImageTransparency = a
+		end
+		if d:IsA("UIStroke") then
+			d.Transparency = a
+		end
+	end
+end
+local function tabTweenAlpha(row, a, t)
+	t = t or 0.16
+	tw(row, t, { BackgroundTransparency = a })
+	for _, d in ipairs(row:GetDescendants()) do
+		if d:IsA("GuiObject") then
+			tw(d, t, { BackgroundTransparency = a })
+		end
+		if d:IsA("TextLabel") or d:IsA("TextButton") then
+			tw(d, t, { TextTransparency = a })
+		end
+		if d:IsA("ImageLabel") or d:IsA("ImageButton") then
+			tw(d, t, { ImageTransparency = a })
+		end
+		if d:IsA("UIStroke") then
+			tw(d, t, { Transparency = a })
+		end
+	end
+end
+local function makeTabbed(win, tabs)
+	local RAILW = 76
+	local rail = new("Frame", {
+		Name = "TabRail",
+		Size = UDim2.new(0, RAILW, 1, -36),
+		Position = UDim2.new(0, 0, 0, 36),
+		BackgroundColor3 = Color3.fromRGB(9, 9, 12),
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		ZIndex = 2,
+	}, win)
+	new("Frame", {
+		Size = UDim2.new(0, 1, 1, 0),
+		Position = UDim2.new(1, -1, 0, 0),
+		BackgroundColor3 = T.stroke,
+		BackgroundTransparency = 0.4,
+		BorderSizePixel = 0,
+		ZIndex = 3,
+	}, rail)
+	local body = win:FindFirstChild("Body")
+	if body then
+		body.Position = UDim2.new(0, RAILW, 0, 32)
+		body.Size = UDim2.new(1, -RAILW, 1, -36)
+	end
+	local btns = {}
+	local rows = {}
+	local current = nil
+	local function styleBtn(b, on)
+		b.BackgroundColor3 = on and Color3.fromRGB(25, 25, 32) or Color3.fromRGB(9, 9, 12)
+		b.BackgroundTransparency = on and 0 or 1
+		b.Accent.BackgroundTransparency = on and 0 or 1
+		b.Label.TextColor3 = on and Color3.fromRGB(240, 240, 245) or Color3.fromRGB(122, 122, 132)
+	end
+	local function applyTab(name, instant)
+		current = name
+		for nm, b in pairs(btns) do
+			styleBtn(b, nm == name)
+		end
+		for _, r in ipairs(rows) do
+			if r.tab == name then
+				r.row.Visible = true
+				if not instant then
+					tabSetAlpha(r.row, 1)
+					tabTweenAlpha(r.row, 0)
+				end
+			else
+				if instant then
+					r.row.Visible = false
+				elseif r.row.Visible then
+					tabTweenAlpha(r.row, 1)
+					local tab = r.tab
+					task.delay(0.18, function()
+						if current ~= tab then
+							r.row.Visible = false
+						end
+					end)
+				end
+			end
+		end
+	end
+	for i, t in ipairs(tabs) do
+		local b = new("TextButton", {
+			Size = UDim2.new(1, -8, 0, 42),
+			Position = UDim2.new(0, 4, 0, 8 + (i - 1) * 46),
+			BackgroundColor3 = Color3.fromRGB(9, 9, 12),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Text = "",
+			AutoButtonColor = false,
+			ZIndex = 3,
+		}, rail)
+		new("UICorner", { CornerRadius = UDim.new(0, 8) }, b)
+		local accent = new("Frame", {
+			Size = UDim2.new(0, 2, 1, -14),
+			Position = UDim2.new(0, 0, 0, 7),
+			BackgroundColor3 = Color3.fromRGB(126, 104, 255),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = 4,
+		}, b)
+		new("UICorner", { CornerRadius = UDim.new(0, 2) }, accent)
+		local ic = new("ImageLabel", {
+			Size = UDim2.fromOffset(18, 18),
+			Position = UDim2.new(0, 11, 0.5, 0),
+			AnchorPoint = Vector2.new(0, 0.5),
+			BackgroundTransparency = 1,
+			Image = Icons[t.icon] or "",
+			ScaleType = Enum.ScaleType.Fit,
+			ZIndex = 4,
+		}, b)
+		local lbl = new("TextLabel", {
+			Size = UDim2.new(1, -36, 1, 0),
+			Position = UDim2.new(0, 34, 0, 0),
+			BackgroundTransparency = 1,
+			Text = t.label,
+			Font = FONT_MED,
+			TextSize = 12,
+			TextColor3 = Color3.fromRGB(122, 122, 132),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 4,
+		}, b)
+		b.Accent = accent
+		b.Label = lbl
+		btns[t.name] = b
+		onTap(b, function()
+			applyTab(t.name)
+		end, nil, true)
+	end
+	local api = {}
+	function api.tag(row, tab)
+		rows[#rows + 1] = { row = row, tab = tab }
+	end
+	function api.show(name, instant)
+		applyTab(name, instant)
+	end
+	return api
 end
 
 local function makeWindow(cfg)
@@ -8781,8 +8936,8 @@ local buildOk, buildErr = pcall(function()
 	local win = makeWindow({
 		name = "UmbraX",
 		title = "UmbraX",
-		version = "v20.14",
-		size = Vector2.new(372, 284),
+		version = "v20.15",
+		size = Vector2.new(440, 300),
 		offset = Vector2.new(0, 0),
 		order = 9990,
 		onClose = function()
@@ -8798,6 +8953,12 @@ local buildOk, buildErr = pcall(function()
 	mainWin = win
 
 	local list = win.scroll
+	-- left icon-tab rail; rows are tagged with their tab and faded on switch
+	local tabs = makeTabbed(win, {
+		{ name = "combat", label = "Combat", icon = "combat" },
+		{ name = "farm", label = "Farm", icon = "farm" },
+		{ name = "troll", label = "Troll", icon = "troll" },
+	})
 	local toggleState = { on = false }
 
 	local function rowBase(order)
@@ -8814,6 +8975,7 @@ local buildOk, buildErr = pcall(function()
 
 	-- toggle row
 	local toggleRow = rowBase(1)
+	tabs.tag(toggleRow, "combat")
 	new("TextLabel", {
 		Size = UDim2.new(1, -60, 0, 13),
 		Position = UDim2.new(0, 10, 0, 6),
@@ -8924,6 +9086,7 @@ local buildOk, buildErr = pcall(function()
 	}, list)
 	new("UICorner", { CornerRadius = UDim.new(0, 8) }, avoidRow)
 	new("UIStroke", { Color = T.stroke, Thickness = 1, Transparency = 0.35 }, avoidRow)
+	tabs.tag(avoidRow, "combat")
 	new("TextLabel", {
 		Size = UDim2.new(1, -60, 0, 13),
 		Position = UDim2.new(0, 12, 0, 10),
@@ -11290,6 +11453,7 @@ end
 
 	-- AUTO CHARGE row: ON means the bar is held at the ceiling, not rescued at empty
 	local chargeRow = rowBase(4)
+	tabs.tag(chargeRow, "combat")
 	new("TextLabel", {
 		Size = UDim2.new(1, -60, 0, 13),
 		Position = UDim2.new(0, 10, 0, 6),
@@ -11382,6 +11546,7 @@ end
 
 		-- AUTO BLAST row: taps the game's own KiBlast button when an enemy is close
 	local blastRow = rowBase(5)
+	tabs.tag(blastRow, "combat")
 	new("TextLabel", {
 		Size = UDim2.new(1, -60, 0, 13),
 		Position = UDim2.new(0, 10, 0, 6),
@@ -11476,7 +11641,7 @@ end
 		pcall(UmbraSave)
 	end)
 	-- TRAINING section -----------------------------------------------------
-	new("TextLabel", {
+	local trainSec = new("TextLabel", {
 		Size = UDim2.new(1, 0, 0, 14),
 		Position = UDim2.new(0, 2, 0, 2),
 		BackgroundTransparency = 1,
@@ -11487,10 +11652,14 @@ end
 		TextXAlignment = Enum.TextXAlignment.Left,
 		LayoutOrder = 6,
 	}, list)
+	tabs.tag(trainSec, "farm")
 
 	-- generic switch-row builder for the new training toggles
-	local function addSwitchRow(order, title, subText, getOn, onToggle, iconName)
+	local function addSwitchRow(order, title, subText, getOn, onToggle, iconName, tab)
 		local row = rowBase(order)
+		if tab then
+			tabs.tag(row, tab)
+		end
 		new("TextLabel", {
 			Size = UDim2.new(1, -60, 0, 13),
 			Position = UDim2.new(0, 10, 0, 6),
@@ -11583,20 +11752,20 @@ end
 		return Fight.autoTrainOn
 	end, function(on)
 		Fight.setAutoTrain(on)
-	end, "bolt")
+	end, "bolt", "farm")
 	Fight.autoTrainSub = autoTrainSub
 
 	addSwitchRow(8, "Auto Zenkai", "presses ZENKAI when all stats maxed", function()
 		return Fight.autoZenkaiOn
 	end, function(on)
 		Fight.setAutoZenkai(on)
-	end, "aura")
+	end, "aura", "farm")
 
 	local partySpamSub = addSwitchRow(9, "Party Spam", "keeps inviting everyone to your party (private servers)", function()
 		return Fight.partySpamOn
 	end, function(on)
 		Fight.setAutoPartySpam(on)
-	end, "party")
+	end, "party", "troll")
 	Fight.partySpamSub = partySpamSub
 
 	addSwitchRow(10, "Best Form", "auto-train transforms to your best training mode first", function()
@@ -11604,7 +11773,7 @@ end
 	end, function(on)
 		Fight.trainFormOn = on and true or false
 		Fight.atFormAt = nil
-	end, "orb")
+	end, "orb", "farm")
 
 	-- input actions through the proven dispatcher (tap and hold variants)
 	local function dispFire(key, state)
@@ -11713,7 +11882,7 @@ end
 		Size = UDim2.new(1, 0, 0, 16),
 		BackgroundTransparency = 1,
 		Font = FONT,
-		Text = "UmbraX v20.14",
+		Text = "UmbraX v20.15",
 		TextSize = 10,
 		TextColor3 = T.ghost,
 		TextXAlignment = Enum.TextXAlignment.Left,
@@ -11721,7 +11890,7 @@ end
 	}, list)
 
 	api = {
-		version = "v20.14",
+		version = "v20.15",
 	blastTick = function() return Fight.blastTickN or 0 end,
 		destroy = function(o)
 			Fight.blastToken = (Fight.blastToken or 0) + 1
@@ -11862,6 +12031,10 @@ end
 	for _, fn in ipairs(UMBRA_SYNC) do
 		pcall(fn)
 	end
+	-- start on the Combat tab (instant: visibility only, so it doesn't fight the entrance fade)
+	pcall(function()
+		tabs.show("combat", true)
+	end)
 	genv.UmbraX = api
 	genv.UltraInstinct = nil
 
