@@ -46,25 +46,6 @@ local WISH_KEY = "ZenkaiBoost"   -- dump:227550 the Zenkai wish key passed to Se
 local SUMMON_WAIT = 12           -- s to wait for ShowShenronWishes after firing the pedestal prompt
 local SUMMON_TRIES = 6           -- pedestal-prompt attempts before giving up on this server
 local PEDESTAL_STAND = 8         -- stand this close to the pedestal to be in its prompt radius
--- auto-redeem promo codes on boot (net:InvokeServer("RedeemCode", code), dump:36689). FILL THESE IN.
-local REDEEM_ON_BOOT = true
--- active codes cross-checked 2026-12-18 (robloxden/dexerto/beebom; trackers lag ~Dec 1-2, server rejects dead ones harmlessly)
-local CODES = {
-	"The2026Harvest", "404SpyVC", "600KLikesCapsules", "600KLIKES", "TRICKorZENI",
-	"HaveABall", "NEXT_WEEK", "CodeBreaker", "550K", "2MILLION", "2MILFAVS",
-	"HaveSomeExp", "ZENIUpdate", "500KLIKES", "L0LN0C0D3S", "800MIL??",
-	"NewKeyboard", "4KSIGNUPS", "Sorry4Delay",
-}
--- live code-hub pages to scrape at runtime (union of these + the seed list above are all TESTED via RedeemCode)
-local CODE_PAGES = {
-	"https://robloxden.com/game-codes/dragon-ball-rage",
-	"https://www.dexerto.com/roblox/dragon-ball-rage-codes-3326342/",
-	"https://beebom.com/dragon-ball-rage-codes/",
-	"https://www.hermitgamer.com/dragon-ball-rage-codes/",
-	"https://www.destructoid.com/dragon-ball-rage-codes/",
-}
-local CODES_FILE = "0A/codes_result.txt" -- full test log: which redeemed vs failed
-local REDEEM_GAP = 0.5                   -- s between RedeemCode calls
 local TP_CD = 0.2           -- min s between movement teleports
 local HOP_COOLDOWN = 6      -- s between new-server hop attempts (stop the spam)
 local DRAIN_COOLDOWN = 1300 -- s: don't re-hop to a server we already drained within this window (balls respawn ~1200s)
@@ -556,76 +537,6 @@ print("=== UmbraXDragon v1 (cross-server dragon ball hunt) ===")
 print("job=" .. tostring(game.JobId):sub(1, 8) .. " place=" .. tostring(game.PlaceId))
 if not net then print("FATAL: no Network"); return "no net" end
 if not DBU then print("WARN: no DragonBallUtils (owned read may fail)") end
-
--- scrape code-hub pages -> candidate tokens; then TEST every candidate via RedeemCode and log what failed (expired/claimed)
-local function extractCodes(html)
-	local out = {}
-	if type(html) ~= "string" then return out end
-	local txt = html:gsub("</?(li|tr|p|div|h[1-6]|td|th|code|strong|b|ul|table)[^>]*>", "\n")
-	txt = txt:gsub("<br%s*/?>", "\n")
-	txt = txt:gsub("<[^>]+>", " ")
-	for line in txt:gmatch("[^\n]+") do
-		-- "CODE : reward" / "CODE - reward" style rows
-		local cand = line:match("^%s*([A-Za-z0-9_?!%-]{5,22})%s*[:%-%–=]")
-		if cand and #cand >= 5 then out[#out + 1] = cand end
-	end
-	return out
-end
-local function gatherCodes()
-	local seen, list = {}, {}
-	local function push(c)
-		if type(c) == "string" then
-			local k = c:lower()
-			if #c >= 5 and #c <= 22 and not seen[k] then
-				seen[k] = true
-				list[#list + 1] = c
-			end
-		end
-	end
-	for _, c in ipairs(CODES) do push(c) end
-	for _, url in ipairs(CODE_PAGES) do
-		local ok, body = pcall(function() return game:HttpGet(url, false) end)
-		if ok and type(body) == "string" then
-			local got = extractCodes(body)
-			print("scrape " .. url:match("https?://([^/]+)") .. " -> " .. #got .. " candidates")
-			for _, c in ipairs(got) do push(c) end
-		else
-			print("scrape FAILED (blocked/offline): " .. url:match("https?://([^/]+)"))
-		end
-	end
-	return list
-end
-local function redeemAllCodes()
-	if not REDEEM_ON_BOOT then return end
-	local codes = gatherCodes()
-	print("testing " .. #codes .. " candidate codes via RedeemCode...")
-	local okList, failList = {}, {}
-	for _, code in ipairs(codes) do
-		local pok, res = pcall(function() return net:InvokeServer("RedeemCode", code) end)
-		local good = pok and res ~= nil and res ~= false
-		if good then
-			okList[#okList + 1] = code .. " -> " .. tostring(res)
-			print("REDEEMED: " .. code)
-		else
-			failList[#failList + 1] = code .. " -> " .. tostring(res)
-			print("FAILED/EXPIRED: " .. code .. " (" .. tostring(res) .. ")")
-		end
-		task.wait(REDEEM_GAP)
-	end
-	local rpt = "=== DBR code test " .. os.date("!%Y-%m-%d %H:%M UTC") .. " ===\n"
-		.. "REDEEMED (" .. #okList .. "):\n"
-	for _, l in ipairs(okList) do rpt = rpt .. "  " .. l .. "\n" end
-	rpt = rpt .. "FAILED/EXPIRED (" .. #failList .. "):\n"
-	for _, l in ipairs(failList) do rpt = rpt .. "  " .. l .. "\n" end
-	rpt = rpt .. "\nTOTAL TESTED=" .. #codes .. " OK=" .. #okList .. " FAIL=" .. #failList
-	pcall(function()
-		makefolder("0A")
-		writefile(CODES_FILE, rpt)
-	end)
-	pcall(setclipboard, rpt)
-	print(string.format("code test done: OK=%d FAIL=%d -> %s + clipboard", #okList, #failList, CODES_FILE))
-end
-redeemAllCodes()
 
 local have = ownedDict()
 print("owned: " .. ownedCount(have) .. "/7  [" .. ownedList(have) .. "]")
