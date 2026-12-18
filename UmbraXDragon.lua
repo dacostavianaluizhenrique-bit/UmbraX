@@ -34,9 +34,9 @@ pcall(function() bus = require(RS.Modules.Library.EventBus) end)
 pcall(function() DBU = require(RS.Modules.Shared.DragonBallUtils) end)
 
 -- ---- tuning (one block) ----
-local STANDOFF = 2          -- land this close to the ball so we're inside the prompt's MaxActivationDistance (st)
-local PROMPT_INTERVAL = 0.12 -- s between fireproximityprompt taps on the ball (the real collect trigger)
-local COLLECT_HOLD = 0.5    -- s to sit on a ball before re-checking the server's owned list
+local STANDOFF = 2          -- land this close to the ball so we're inside the prompt radius (st)
+local MAX_TRIES = 4         -- instant-collect attempts on one ball before we move on
+local COLLECT_WAIT = 0.45   -- s to wait after each instant-collect attempt before re-checking the server owned list
 local TP_CD = 0.2           -- min s between movement teleports
 local HOP_COOLDOWN = 6      -- s between new-server hop attempts (stop the spam)
 local DRAIN_COOLDOWN = 900  -- s: don't re-hop to a server we already drained within this window
@@ -214,7 +214,8 @@ local function ballStar(m)
 	return nil
 end
 -- the collect trigger: the real ball asset carries a ProximityPrompt (dump:241685 removes it only for cosmetic copies).
--- There is NO client collect remote -> we must fire this prompt while standing inside its MaxActivationDistance.
+-- The game drives it as a CUSTOM HOLD prompt via prompt:InputHoldBegin()/InputHoldEnd() (dump:129088/129101). The hold
+-- ring completes CLIENT-side, so we zero HoldDuration + open the radius + drop LOS, then complete the hold instantly.
 local function findPrompt(m)
 	local okP, pr = pcall(function()
 		for _, d in ipairs(m:GetDescendants()) do
@@ -222,6 +223,28 @@ local function findPrompt(m)
 		end
 	end)
 	if okP then return pr end
+end
+local function openPrompt(pr)
+	if not pr then return end
+	pcall(function()
+		pr.Enabled = true
+		pr.HoldDuration = 0
+		pr.RequiresLineOfSight = false
+		if (pr.MaxActivationDistance or 0) < 50 then pr.MaxActivationDistance = 50 end
+	end)
+end
+-- instant collect: bypass the hold time entirely (begin -> tiny gap -> end with HoldDuration=0) + fireproximityprompt
+local function instantCollect(pr)
+	if not pr then return end
+	openPrompt(pr)
+	pcall(function() pr:InputHoldBegin() end)
+	task.wait(0.05)
+	pcall(function()
+		if pr.InputHoldEnd then pr:InputHoldEnd() end
+	end)
+	pcall(function()
+		if type(fireproximityprompt) == "function" then fireproximityprompt(pr) end
+	end)
 end
 
 -- ---- ball detection ----
@@ -307,8 +330,7 @@ end
 local skipSet = skip[game.JobId] or {}
 skip[game.JobId] = skipSet
 
-local lastHop, lastTP, lastGainCheck, lastLog, lastPromptFire = 0, 0, 0, 0, 0
-local curBall, curBallPos, curPrompt, curLandTime, curBefore = nil, nil, nil, 0, 0
+local lastHop, lastLog = 0, 0
 
 while LP.Character and LP.Character.Parent do
 	local hrp = root()
@@ -317,97 +339,77 @@ while LP.Character and LP.Character.Parent do
 	if not hrp then
 		task.wait(0.3)
 	else
-		-- refresh owned from the SERVER string every tick (cheap)
 		have = ownedDict()
-
-		-- done?
 		if allOwned(have) then
 			print("ALL 7 DRAGON BALLS COLLECTED  [" .. ownedList(have) .. "]")
 			return "complete"
 		end
-
-		-- periodic status
 		if now - lastLog >= 5 then
 			lastLog = now
 			print(string.format("have %d/7 [%s]  hunting on job %s", ownedCount(have), ownedList(have), tostring(game.JobId):sub(1, 8)))
 		end
 
-		-- we're standing on a ball -> fire its ProximityPrompt (the real collect trigger) + poll the server owned list
-		if curBall and curBall.Parent then
-			perchOn(hrp, curBallPos) -- re-pin every tick so we stay inside the prompt's activation radius
-			if curPrompt and curPrompt.Parent then
-				if now - lastPromptFire >= PROMPT_INTERVAL then
-					lastPromptFire = now
-					pcall(function()
-						curPrompt.Enabled = true
-						if type(fireproximityprompt) == "function" then fireproximityprompt(curPrompt) end
-					end)
+		local ball, dist, pos = findBall(hrp, have, skipSet)
+		if ball then
+			local pr = findPrompt(ball)
+			local nm = ballStar(ball)
+			local before = ownedCount(have)
+			print(string.format("collecting ball %s%s dist=%d prompt=%s (instant)", tostring(ball.Name):sub(1, 10),
+				(nm and (" star" .. nm) or " star?"), math.floor(dist or 0), pr and "YES" or "NONE"))
+			local got = false
+			for _ = 1, MAX_TRIES do
+				perchOn(hrp, pos) -- stay inside the prompt radius
+				if pr then
+					instantCollect(pr)
+				else
+					-- no prompt on this model -> fall back to standing dead-center + fireproximityprompt-less touch
+					tpTo(hrp, pos + Vector3.new(0, 1, 0))
+				end
+				task.wait(COLLECT_WAIT)
+				have = ownedDict()
+				if ownedCount(have) > before then
+					got = true
+					break
 				end
 			end
-			if now - lastGainCheck >= COLLECT_HOLD then
-				lastGainCheck = now
-				if ownedCount(have) > curBefore then
-					-- it worked -> record this ball as taken and move on
-					skipSet[curBall.Name] = true
-					saveSkip()
-					print(string.format("GOT a star on %s -> now %d/7 [%s]", tostring(curBall.Name):sub(1, 10), ownedCount(have), ownedList(have)))
-					curBall, curBallPos, curPrompt, curBefore = nil, nil, nil, nil
-				elseif now - curLandTime >= 8 then
-					-- sat on it + fired the prompt 8s, no gain -> either a dup star or a blocked prompt -> skip it
-					skipSet[curBall.Name] = true
-					saveSkip()
-					if not curPrompt then
-						print("ball has NO ProximityPrompt -> skipping " .. tostring(curBall.Name):sub(1, 10))
-					else
-						print("dup ball (already own that star) -> skipping " .. tostring(curBall.Name):sub(1, 10))
-					end
-					curBall, curBallPos, curPrompt, curBefore = nil, nil, nil, nil
+			if got then
+				skipSet[ball.Name] = true
+				saveSkip()
+				print(string.format("GOT a star -> now %d/7 [%s]", ownedCount(have), ownedList(have)))
+			else
+				-- count never moved. Distinguish HONESTLY (no false "already own"):
+				local starKnown = nm and have[nm] and have[nm] >= 1
+				skipSet[ball.Name] = true
+				saveSkip()
+				if starKnown then
+					print("dup ball (server says you already own star " .. tostring(nm) .. ") -> skipping")
+				else
+					print("prompt did NOT collect after " .. MAX_TRIES .. " instant tries -> skipping (prompt rejected)")
 				end
 			end
 		else
-			curBall, curPrompt = nil, nil
-		end
-
-		-- no active ball -> pick the next one to chase
-		if not curBall then
-			local ball, dist, pos = findBall(hrp, have, skipSet)
-			if ball then
-				curBall, curBallPos = ball, pos
-				curPrompt = findPrompt(ball)
-				curLandTime = now
-				curBefore = ownedCount(have)
-				lastGainCheck = now
-				lastPromptFire = 0
-				local nm = ballStar(ball)
-				print(string.format("chasing ball %s%s  dist=%d  prompt=%s", tostring(ball.Name):sub(1, 10),
-					(nm and (" star" .. nm) or " star?"), math.floor(dist or 0), curPrompt and "YES" or "NONE"))
-			else
-				-- no wanted ball here -> hop to a fresh server
-				curBall, curBallPos = nil, nil
-				if now - lastHop >= HOP_COOLDOWN then
-					lastHop = now
-					if #otherServers(game.PlaceId) == 0 then
-						requestServerList()
-						task.wait(1.2)
-					end
-					-- this server is drained for us -> remember it
-					checked[game.JobId] = wnow
-					saveChecked()
-					local jid, count = pickFreshServer(game.PlaceId)
-					if jid then
-						print(string.format("no new ball here -> TeleportToServer job %s (%d listed)", tostring(jid):sub(1, 8), count or 0))
-						hopToServer(game.PlaceId, jid)
-						task.wait(HOP_WAIT) -- autoload re-runs on the new instance
-					else
-						print("no fresh server listed - worldHopping for any new instance")
-						worldHop(game.PlaceId)
-						task.wait(HOP_WAIT)
-					end
+			-- no wanted ball on this server -> hop to a fresh one
+			if now - lastHop >= HOP_COOLDOWN then
+				lastHop = now
+				if #otherServers(game.PlaceId) == 0 then
+					requestServerList()
+					task.wait(1.2)
+				end
+				checked[game.JobId] = wnow
+				saveChecked()
+				local jid, count = pickFreshServer(game.PlaceId)
+				if jid then
+					print(string.format("no collectable ball here -> TeleportToServer job %s (%d listed)", tostring(jid):sub(1, 8), count or 0))
+					hopToServer(game.PlaceId, jid)
+					task.wait(HOP_WAIT) -- autoload re-runs on the new instance
+				else
+					print("no fresh server listed - worldHopping for any new instance")
+					worldHop(game.PlaceId)
+					task.wait(HOP_WAIT)
 				end
 			end
 		end
 
-		-- TP throttle handled inside perchOn callers; brief yield keeps identity at script level
 		task.wait(0.05)
 	end
 end
