@@ -108,19 +108,7 @@ local function otherServers(placeId)
 	end
 	return out
 end
--- pick a server we have NOT cleared recently (so its Carl can be alive/fresh), else any other server
-local function pickFreshServer(placeId, targetName)
-	local list = otherServers(placeId)
-	if #list == 0 then return nil, 0 end
-	local nowT = os.time()
-	for _, jid in ipairs(list) do
-		local r = roster[jid]
-		if not r or (nowT - r.cleared) >= cycleFor(targetName) then
-			return jid, #list -- never-cleared or due-to-have-respawned server
-		end
-	end
-	return list[1], #list
-end
+
 
 -- ---- persistent files ----
 local roster = {} -- jobId -> { place = number, cleared = unix }
@@ -164,6 +152,20 @@ local function saveCycle()
 end
 local function cycleFor(name)
 	return cycle[name] or BOSS_DEFAULT_CYCLE
+end
+-- pick a server we have NOT cleared recently (so its Carl can be alive/fresh), else any other server.
+-- Declared HERE (after roster + cycleFor) so those are real upvalues, not nil globals.
+local function pickFreshServer(placeId, targetName)
+	local list = otherServers(placeId)
+	if #list == 0 then return nil, 0 end
+	local nowT = os.time()
+	for _, jid in ipairs(list) do
+		local r = roster[jid]
+		if not r or (nowT - r.cleared) >= cycleFor(targetName) then
+			return jid, #list
+		end
+	end
+	return list[1], #list
 end
 
 local progress = { name = nil, done = 0, hops = 0 }
