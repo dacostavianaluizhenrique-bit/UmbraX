@@ -20,7 +20,6 @@
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local CS = game:GetService("CollectionService")
-local TS = game:GetService("TeleportService")
 local LP = Players.LocalPlayer
 
 -- wait for the game to finish loading (this script re-runs BEFORE the place is ready after a hop)
@@ -79,32 +78,31 @@ if QT then
 	pcall(QT, 'loadstring(game:HttpGet("' .. HOSTED_URL .. '", false))()')
 end
 
--- ---- teleport helpers ----
+-- ---- teleport helpers (all via the GAME's own remotes - no HttpService, no client TeleportService) ----
+-- Cross-world: net:InvokeServer("TeleportToWorld", placeId) (random server of that world).
+-- Specific server: net:InvokeServer("TeleportToServer", placeId, jobId) (dump:22727) - the SERVER teleports us,
+-- so this is the legit way to change instance. Server list is READ from ReplicatedStorage._servers.<placeId>
+-- (each child .Name = JobId, attrs code/region/plrCount) (dump:22769-22795).
 local function worldHop(placeId)
 	pcall(function() net:InvokeServer("TeleportToWorld", placeId) end)
 end
-local function rejoinInstance(placeId, jobId)
-	pcall(function() TS:TeleportToPlaceInstance(placeId, jobId, LP) end)
+local function hopToServer(placeId, jobId)
+	local ok, res = pcall(function() return net:InvokeServer("TeleportToServer", placeId, jobId) end)
+	return ok and res ~= false
 end
--- Get OTHER live servers of a place from the Roblox public server list, so we can join a DIFFERENT one by JobId.
-local HttpService = game:GetService("HttpService")
+local function requestServerList()
+	pcall(function() net:FireServer("RequestServerList") end)
+end
 local function otherServers(placeId)
 	local out = {}
-	local ok, res = pcall(function()
-		return HttpService:RequestAsync({
-			Url = ("https://games.roblox.com/v1/games/%d/servers/Public?excludeFullServers=true&limit=100"):format(placeId),
-			Method = "GET",
-		})
-	end)
-	if ok and res and res.StatusCode == 200 then
-		pcall(function()
-			local j = HttpService:JSONDecode(res.Body)
-			for _, s in ipairs(j.data or {}) do
-				if s.id and s.id ~= game.JobId and (s.maxPlayers or 30) > 1 then
-					out[#out + 1] = s.id
-				end
+	local root = RS:FindFirstChild("_servers")
+	local folder = root and root:FindFirstChild(tostring(placeId))
+	if folder then
+		for _, s in ipairs(folder:GetChildren()) do
+			if s.Name ~= game.JobId then
+				out[#out + 1] = s.Name
 			end
-		end)
+		end
 	end
 	return out
 end
@@ -471,6 +469,7 @@ else
 end
 
 local machine = getMachine()
+requestServerList() -- ask the server to populate ReplicatedStorage._servers so we can pick another instance
 local cur, lastBlast, lastHop, lastLog, lastHopAttempt = nil, 0, 0, 0, 0
 local campStart = nil
 
@@ -542,12 +541,12 @@ while LP.Character and LP.Character.Parent do
 		dailyAim = nil
 		if now - lastHopAttempt >= HOP_COOLDOWN then
 			lastHopAttempt = now
+			if #otherServers(game.PlaceId) == 0 then requestServerList() task.wait(1.2) end
 			local jid, count = pickFreshServer(game.PlaceId, want)
 			if jid then
-				print(string.format("no %s here -> hopping to another Earth server (job %s, %d listed)",
-					tostring(want), tostring(jid):sub(1, 8), count or 0))
-				rejoinInstance(game.PlaceId, jid)
-				task.wait(8) -- let the teleport land; the autoload re-runs us on the new server
+				print(string.format("no %s here -> TeleportToServer job %s (%d listed)", tostring(want), tostring(jid):sub(1, 8), count or 0))
+				hopToServer(game.PlaceId, jid)
+				task.wait(8) -- the server teleports us; autoload re-runs on the new instance
 			else
 				if now - lastLog >= 15 then
 					lastLog = now
