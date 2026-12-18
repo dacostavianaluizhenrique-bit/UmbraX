@@ -52,6 +52,7 @@ local BOSS_DEFAULT_CYCLE = 540  -- s; Carl respawn (dump:75116); learned per-nam
 local HOP_LIMIT = 10        -- world-hops with no live target before falling back to rejoin-a-countdown server
 local REJOIN_LEAD = 40      -- rejoin a known server this many s before its respawn is due
 local HOP_COOLDOWN = 6      -- s between new-server hop attempts (stop the spam)
+local CHECK_COOLDOWN = 600  -- s: don't re-hop to a server we checked (no Carl) within this window
 local CAMP_MAX = 900        -- s to camp a server waiting for its respawn before giving up
 
 local ROSTER_FILE = "0A/daily_roster.txt"   -- per-server cleared log (NEVER deleted)
@@ -114,8 +115,8 @@ pcall(function()
 	local raw = readfile and readfile(ROSTER_FILE)
 	if type(raw) == "string" then
 		for line in raw:gmatch("[^\r\n]+") do
-			local j, pl, cl = line:match("^(.-)|(%d+)|(%d+)$")
-			if j then roster[j] = { place = tonumber(pl), cleared = tonumber(cl) } end
+			local j, pl, cl, ck = line:match("^(.-)|(%d+)|(%d+)|(%d+)$")
+			if j then roster[j] = { place = tonumber(pl), cleared = tonumber(cl), checked = tonumber(ck) } end
 		end
 	end
 end)
@@ -124,7 +125,7 @@ local function saveRoster()
 		makefolder("0A")
 		local out = {}
 		for j, r in pairs(roster) do
-			out[#out + 1] = j .. "|" .. r.place .. "|" .. math.floor(r.cleared)
+			out[#out + 1] = j .. "|" .. r.place .. "|" .. math.floor(r.cleared or 0) .. "|" .. math.floor(r.checked or 0)
 		end
 		writefile(ROSTER_FILE, table.concat(out, "\n"))
 	end)
@@ -159,11 +160,13 @@ local function pickFreshServer(placeId, targetName)
 	local nowT = os.time()
 	for _, jid in ipairs(list) do
 		local r = roster[jid]
-		if not r or (nowT - r.cleared) >= cycleFor(targetName) then
+		local clearedRecent = r and r.cleared and r.cleared > 0 and (nowT - r.cleared) < cycleFor(targetName)
+		local checkedRecent = r and r.checked and (nowT - r.checked) < CHECK_COOLDOWN
+		if not clearedRecent and not checkedRecent then
 			return jid, #list
 		end
 	end
-	return list[1], #list
+	return nil, #list -- all listed servers recently checked/cleared -> camp instead of ping-ponging
 end
 
 local progress = { name = nil, done = 0, hops = 0 }
@@ -322,11 +325,16 @@ end
 -- Primary: HitboxUtil within a big radius (now 1800, so a far/high boss is caught).
 -- Fallback (throttled to 1s, cheap): scan workspace top level + one folder level for a live model matching the name.
 local lastFB, fbHit = 0, nil
+local function isPlayerChar(m)
+	local ok, pl = pcall(function() return Players:GetPlayerFromCharacter(m) end)
+	return ok and pl ~= nil
+end
 local function findTarget(hrp, want)
 	if not hrp then return nil end
 	if HitboxUtil then
 		for _, e in ipairs(HitboxUtil.GetEnemiesInRadius(hrp.Position, SCAN, {}, nil)) do
-			if e.Character and e.Hitbox and matchTarget(e.Character, want) then
+			-- NPC ONLY: e.Player ~= nil means a real player (don't blast players whose name contains the target)
+			if e.Character and e.Hitbox and not e.Player and matchTarget(e.Character, want) then
 				return { char = e.Character, hum = e.Humanoid, hitbox = e.Hitbox }
 			end
 		end
@@ -343,7 +351,7 @@ local function findTarget(hrp, want)
 				end)
 			end
 			for _, m in ipairs(list) do
-				if m:IsA("Model") and (string.lower(m.Name):find(wl, 1, true)
+				if m:IsA("Model") and not isPlayerChar(m) and (string.lower(m.Name):find(wl, 1, true)
 					or string.lower(tostring(m:GetAttribute("ModelName"))):find(wl, 1, true)) then
 					local hum = m:FindFirstChildOfClass("Humanoid")
 					local pp = m.PrimaryPart or m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildOfClass("BasePart")
@@ -544,6 +552,11 @@ while LP.Character and LP.Character.Parent do
 			if #otherServers(game.PlaceId) == 0 then requestServerList() task.wait(1.2) end
 			local jid, count = pickFreshServer(game.PlaceId, want)
 			if jid then
+				-- mark THIS server checked (no Carl here) so pickFreshServer won't bounce us back for CHECK_COOLDOWN
+				local me = roster[game.JobId] or { place = game.PlaceId }
+				me.checked = wnow
+				roster[game.JobId] = me
+				saveRoster()
 				print(string.format("no %s here -> TeleportToServer job %s (%d listed)", tostring(want), tostring(jid):sub(1, 8), count or 0))
 				hopToServer(game.PlaceId, jid)
 				task.wait(8) -- the server teleports us; autoload re-runs on the new instance
