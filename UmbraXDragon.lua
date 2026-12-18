@@ -37,9 +37,16 @@ pcall(function() DBU = require(RS.Modules.Shared.DragonBallUtils) end)
 local STANDOFF = 2          -- land this close to the ball so we're inside the prompt radius (st)
 local MAX_TRIES = 4         -- instant-collect attempts on one ball before we move on
 local COLLECT_WAIT = 0.45   -- s to wait after each instant-collect attempt before re-checking the server owned list
+-- wish phase (run after a full set of 7): turn in at the Pedestal -> SelectWish "ZenkaiBoost"
+local WISH_AFTER_FULL = true     -- when we hold all 7, summon Shenron + wish (false = just stop at 7)
+local LOOP_AFTER_WISH = true     -- after a granted wish, KEEP hunting for the next set (infinite zenkai farm)
+local WISH_KEY = "ZenkaiBoost"   -- dump:227550 the Zenkai wish key passed to SelectWish (dump:136180)
+local SUMMON_WAIT = 12           -- s to wait for ShowShenronWishes after firing the pedestal prompt
+local SUMMON_TRIES = 6           -- pedestal-prompt attempts before giving up on this server
+local PEDESTAL_STAND = 8         -- stand this close to the pedestal to be in its prompt radius
 local TP_CD = 0.2           -- min s between movement teleports
 local HOP_COOLDOWN = 6      -- s between new-server hop attempts (stop the spam)
-local DRAIN_COOLDOWN = 900  -- s: don't re-hop to a server we already drained within this window
+local DRAIN_COOLDOWN = 1300 -- s: don't re-hop to a server we already drained within this window (balls respawn ~1200s)
 local HOP_WAIT = 8          -- s to wait after firing a hop (the server teleports us + autoload re-runs)
 
 local SKIP_FILE = "0A/dragon_balls.txt" -- per-server list of ball guids already grabbed / dup'd (NEVER deleted)
@@ -314,6 +321,122 @@ local function perchOn(hrp, ballPos)
 	tpTo(hrp, ballPos + out * STANDOFF + Vector3.new(0, 1.5, 0))
 end
 
+-- =================== WISH PHASE (Shenron) ===================
+-- All-dump-confirmed flow:
+--   Pedestal (tag "Pedestal", dump:145702) turn-in -> the SERVER spawns Shenron: it sets the client attribute
+--   "Shenron" (13211/125878) and pushes ShowShenronWishes (136138). There is NO client "summon" remote, so the
+--   summon is triggered the SAME proven way as a ball: fire the pedestal's ProximityPrompt (zero-hold instant).
+--   Once wishOpen: net:FireServer("SelectWish", "ZenkaiBoost") (dump:136180, key 227550). Server RewardFunc bumps
+--   Stats.ZenkaiBoost.Value (227660). Verify success from that value (server truth), not the UI.
+local wishOpen = false
+pcall(function()
+	net:BindEvents({
+		["ShowShenronWishes"] = function() wishOpen = true end,
+		["HideShenronWishes"] = function() wishOpen = false end,
+	})
+end)
+local function zenkaiLevel()
+	local out = -1
+	pcall(function()
+		local st = LP:FindFirstChild("Stats")
+		local v = st and st:FindFirstChild("ZenkaiBoost")
+		if v then out = tonumber(v.Value) or -1 end
+	end)
+	return out
+end
+local function findPedestal(hrp)
+	local best, bestD, bestPos
+	local function consider(m)
+		if not (m and m.Parent) then return end
+		local pos
+		local c7 = m:FindFirstChild("7")
+		if c7 then
+			local pp = c7.PrimaryPart or c7:FindFirstChildOfClass("BasePart")
+			if pp then pos = pp.Position end
+		end
+		if not pos then
+			local okP
+			okP, pos = pcall(function() return m:GetPivot().Position end)
+			if not okP then pos = nil end
+		end
+		if pos then
+			local d = (pos - hrp.Position).Magnitude
+			if not bestD or d < bestD then best, bestD, bestPos = m, d, pos end
+		end
+	end
+	pcall(function()
+		for _, m in ipairs(CS:GetTagged("Pedestal")) do consider(m) end
+	end)
+	if not best then
+		local map = workspace:FindFirstChild("Map")
+		if map then
+			for _, m in ipairs(map:GetDescendants()) do
+				if m:IsA("Model") and m:FindFirstChild("7") and m:FindFirstChild("1") then consider(m) end
+			end
+		end
+	end
+	return best, bestD, bestPos
+end
+-- collect every ProximityPrompt under a model (the pedestal summon prompt + per-slot prompts, whichever exists)
+local function allPrompts(m)
+	local out = {}
+	pcall(function()
+		for _, d in ipairs(m:GetDescendants()) do
+			if d:IsA("ProximityPrompt") then out[#out + 1] = d end
+		end
+	end)
+	return out
+end
+-- returns true if the wish was GRANTED (server ZenkaiBoost.Value went up)
+local function doWish(hrp)
+	wishOpen = false
+	local ped, pdist, ppos = findPedestal(hrp)
+	if not ped then
+		print("have all 7 but NO Pedestal on this server (private/other world) -> hopping")
+		return false
+	end
+	print(string.format("full set! turning in at Pedestal (dist %d)...", math.floor(pdist or 0)))
+	local prompts = allPrompts(ped)
+	print("pedestal prompts found: " .. #prompts)
+	-- 1) SUMMON: stand on the pedestal and instant-fire its prompt(s) until the server opens the wish state
+	for _ = 1, SUMMON_TRIES do
+		tpTo(hrp, ppos + Vector3.new(0, 1, PEDESTAL_STAND))
+		for _, pr in ipairs(prompts) do instantCollect(pr) end
+		if #prompts == 0 then
+			-- no client-visible prompt -> proximity may auto-summon; just camp on it
+			tpTo(hrp, ppos + Vector3.new(0, 2, 0))
+		end
+		local deadline = os.clock() + (SUMMON_WAIT / SUMMON_TRIES) + 1.2
+		repeat
+			tpTo(hrp, ppos + Vector3.new(0, 1, PEDESTAL_STAND))
+			local shenronAttr = LP:GetAttribute("Shenron")
+			task.wait(0.15)
+		until wishOpen or shenronAttr or os.clock() >= deadline
+		if wishOpen or LP:GetAttribute("Shenron") then break end
+	end
+	if not (wishOpen or LP:GetAttribute("Shenron")) then
+		print("Shenron did NOT appear after " .. SUMMON_TRIES .. " pedestal tries -> hopping for another server")
+		return false
+	end
+	-- 2) WISH: fire SelectWish for ZenkaiBoost, verify via the server ZenkaiBoost value
+	local before = zenkaiLevel()
+	print("wish open -> SelectWish " .. WISH_KEY .. " (zenkai before=" .. before .. ")")
+	for _ = 1, 3 do
+		pcall(function() net:FireServer("SelectWish", WISH_KEY) end)
+		local deadline = os.clock() + 4
+		repeat task.wait(0.2) until (zenkaiLevel() > before) or os.clock() >= deadline
+		if zenkaiLevel() > before then
+			print(string.format("WISH GRANTED: ZenkaiBoost %d -> %d", before, zenkaiLevel()))
+			wishOpen = false
+			return true
+		end
+	end
+	print("SelectWish sent but ZenkaiBoost value unchanged (max zenkai / blocked) -> canceling")
+	pcall(function() net:FireServer("CancelShenron") end)
+	wishOpen = false
+	return false
+end
+
 -- =================== RUN ===================
 print("=== UmbraXDragon v1 (cross-server dragon ball hunt) ===")
 print("job=" .. tostring(game.JobId):sub(1, 8) .. " place=" .. tostring(game.PlaceId))
@@ -341,8 +464,26 @@ while LP.Character and LP.Character.Parent do
 	else
 		have = ownedDict()
 		if allOwned(have) then
-			print("ALL 7 DRAGON BALLS COLLECTED  [" .. ownedList(have) .. "]")
-			return "complete"
+			if not WISH_AFTER_FULL then
+				print("ALL 7 DRAGON BALLS COLLECTED  [" .. ownedList(have) .. "] (wish off - stopping)")
+				return "complete"
+			end
+			local granted = doWish(hrp)
+			if granted then
+				if not LOOP_AFTER_WISH then
+					return "wish granted"
+				end
+				-- wish granted, balls consumed -> keep hunting the next set
+				have = ownedDict()
+				if not allOwned(have) then
+					print("resuming hunt for the next set  [" .. ownedList(have) .. "]")
+				end
+			else
+				-- couldn't summon/wish here -> mark this server so we hop and try one with a pedestal
+				checked[game.JobId] = wnow
+				saveChecked()
+				task.wait(1)
+			end
 		end
 		if now - lastLog >= 5 then
 			lastLog = now
