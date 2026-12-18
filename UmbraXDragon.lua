@@ -28,10 +28,12 @@ pcall(function()
 end)
 task.wait(1)
 
-local net, bus, DBU
+local net, bus, DBU, SU, TRAIN
 pcall(function() net = require(RS.Modules.Library.Network) end)
 pcall(function() bus = require(RS.Modules.Library.EventBus) end)
 pcall(function() DBU = require(RS.Modules.Shared.DragonBallUtils) end)
+pcall(function() SU = require(RS.Modules.Shared.StatUtils) end)
+pcall(function() TRAIN = require(RS.Constants).Training end)
 
 -- ---- tuning (one block) ----
 local STANDOFF = 2          -- land this close to the ball so we're inside the prompt radius (st)
@@ -329,6 +331,7 @@ end
 --   Once wishOpen: net:FireServer("SelectWish", "ZenkaiBoost") (dump:136180, key 227550). Server RewardFunc bumps
 --   Stats.ZenkaiBoost.Value (227660). Verify success from that value (server truth), not the UI.
 local wishOpen = false
+local wishLocked = false
 pcall(function()
 	net:BindEvents({
 		["ShowShenronWishes"] = function() wishOpen = true end,
@@ -343,6 +346,20 @@ local function zenkaiLevel()
 		if v then out = tonumber(v.Value) or -1 end
 	end)
 	return out
+end
+-- can a ZenkaiBoost wish actually be granted right now? (dump: wish free below DragonBallZenkaiLimit, needs max
+-- stats at/above it via RequestZenkaiBoostAsync, blocked at MaxZenkai). Returns ok, reason.
+local function wishPossible()
+	local z = zenkaiLevel()
+	if z < 0 then return true end
+	local dbLimit = (TRAIN and TRAIN.DragonBallZenkaiLimit) or 45
+	local maxZ = (TRAIN and TRAIN.MaxZenkai) or 999
+	if z >= maxZ then return false, "Already Max Zenkai (" .. z .. "/" .. maxZ .. ")" end
+	if z < dbLimit then return true end
+	local ok = false
+	pcall(function() ok = (SU and SU:CanPlayerZenkai(LP, true)) == true end)
+	if ok then return true end
+	return false, "zenkai " .. z .. " >= DB limit " .. dbLimit .. " and stats not maxed"
 end
 local function findPedestal(hrp)
 	local best, bestD, bestPos
@@ -387,35 +404,113 @@ local function allPrompts(m)
 	end)
 	return out
 end
+-- WIDE scan: every ProximityPrompt in the world within `radius` of `pos`, nearest first. The summon prompt is not
+-- necessarily inside the tagged Pedestal model (could be a sibling / slot shrine), so we search the whole Map.
+local function scanPrompts(pos, radius)
+	local out = {}
+	if not pos then return out end
+	pcall(function()
+		local map = workspace:FindFirstChild("Map")
+		local roots = { map or workspace }
+		if map and map ~= workspace then roots[2] = workspace end
+		local seen = {}
+		for _, root in ipairs(roots) do
+			for _, d in ipairs(root:GetDescendants()) do
+				if d:IsA("ProximityPrompt") and not seen[d] then
+					seen[d] = true
+					local host = d.Parent
+					local anchor
+					if host then
+						local bp = host:FindFirstChildOfClass("BasePart")
+						if bp then anchor = bp.Position end
+						if not anchor then
+							local okP, pv = pcall(function() return host:GetPivot().Position end)
+							if okP then anchor = pv end
+						end
+					end
+					local dist = anchor and (anchor - pos).Magnitude or 99999
+					if dist <= radius then
+						out[#out + 1] = { pr = d, dist = dist, pos = anchor }
+					end
+				end
+			end
+		end
+	end)
+	table.sort(out, function(a, b) return a.dist < b.dist end)
+	return out
+end
+local function promptPath(pr)
+	local names = {}
+	local n = pr
+	for _ = 1, 5 do
+		n = n and n.Parent
+		if not n then break end
+		table.insert(names, 1, n.Name)
+	end
+	return table.concat(names, "/")
+end
+-- a ProximityPrompt's real world anchor so we can stand IN range. The prompt's PARENT is usually an Attachment
+-- (WorldPosition) or a BasePart; a ProximityPrompt has NO ".Attachment" member, so never index pr.Attachment.
+local function anchorOf(pr)
+	local a
+	local host = pr.Parent
+	if host then
+		if host:IsA("Attachment") then
+			local ok, w = pcall(function() return host.WorldPosition end)
+			if ok then a = w end
+		elseif host:IsA("BasePart") then
+			a = host.Position
+		else
+			local bp = host:FindFirstChildOfClass("BasePart")
+			if bp then a = bp.Position end
+			if not a then
+				local okP, pv = pcall(function() return host:GetPivot().Position end)
+				if okP then a = pv end
+			end
+		end
+	end
+	return a
+end
+-- the REAL summon prompt (live recorder 2026-12-18): workspace.Map/Pedestal/Center/Attachment/ProximityPrompt,
+-- ActionText "Interact", HoldDuration 0, MaxActivationDistance 12, key F. Triggering it sets Shenron=true + ShowShenronWishes.
+local function findSummonPrompt()
+	local map = workspace:FindFirstChild("Map")
+	if not map then return nil end
+	for _, d in ipairs(map:GetDescendants()) do
+		if d:IsA("ProximityPrompt") and d:FindFirstAncestor("Pedestal") then
+			return d, anchorOf(d)
+		end
+	end
+end
 -- returns true if the wish was GRANTED (server ZenkaiBoost.Value went up)
 local function doWish(hrp)
 	wishOpen = false
-	local ped, pdist, ppos = findPedestal(hrp)
-	if not ped then
-		print("have all 7 but NO Pedestal on this server (private/other world) -> hopping")
+	local can, why = wishPossible()
+	if not can then
+		wishLocked = true
+		print("WISH BLOCKED: " .. (why or "") .. " -> stopping auto-wish (keep the balls / wish another reward manually)")
 		return false
 	end
-	print(string.format("full set! turning in at Pedestal (dist %d)...", math.floor(pdist or 0)))
-	local prompts = allPrompts(ped)
-	print("pedestal prompts found: " .. #prompts)
-	-- 1) SUMMON: stand on the pedestal and instant-fire its prompt(s) until the server opens the wish state
+	local pr, a = findSummonPrompt()
+	if not pr then
+		print("have all 7 but no Pedestal summon prompt here -> hopping")
+		return false
+	end
+	print(string.format("summon prompt: %s maxd=%s -> standing on it", promptPath(pr):sub(1, 50), tostring(pr.MaxActivationDistance)))
+	-- stand inside its 12-stud radius, let the server see us there, then press the tap prompt
 	for _ = 1, SUMMON_TRIES do
-		tpTo(hrp, ppos + Vector3.new(0, 1, PEDESTAL_STAND))
-		for _, pr in ipairs(prompts) do instantCollect(pr) end
-		if #prompts == 0 then
-			-- no client-visible prompt -> proximity may auto-summon; just camp on it
-			tpTo(hrp, ppos + Vector3.new(0, 2, 0))
-		end
-		local deadline = os.clock() + (SUMMON_WAIT / SUMMON_TRIES) + 1.2
+		if a then tpTo(hrp, a + Vector3.new(0, 1, 4)) end
+		task.wait(0.4)
+		instantCollect(pr)
+		local deadline = os.clock() + (SUMMON_WAIT / SUMMON_TRIES)
 		repeat
-			tpTo(hrp, ppos + Vector3.new(0, 1, PEDESTAL_STAND))
-			local shenronAttr = LP:GetAttribute("Shenron")
+			if a then tpTo(hrp, a + Vector3.new(0, 1, 4)) end
 			task.wait(0.15)
-		until wishOpen or shenronAttr or os.clock() >= deadline
+		until wishOpen or LP:GetAttribute("Shenron") or os.clock() >= deadline
 		if wishOpen or LP:GetAttribute("Shenron") then break end
 	end
 	if not (wishOpen or LP:GetAttribute("Shenron")) then
-		print("Shenron did NOT appear after " .. SUMMON_TRIES .. " pedestal tries -> hopping for another server")
+		print("Pedestal summon prompt did not open the wish after " .. SUMMON_TRIES .. " tries -> hopping")
 		return false
 	end
 	-- 2) WISH: fire SelectWish for ZenkaiBoost, verify via the server ZenkaiBoost value
@@ -473,6 +568,9 @@ while LP.Character and LP.Character.Parent do
 				return "complete"
 			end
 			local granted = doWish(hrp)
+			if wishLocked then
+				return "wish locked (needs max stats)"
+			end
 			if granted then
 				if not LOOP_AFTER_WISH then
 					return "wish granted"
