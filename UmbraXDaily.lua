@@ -199,6 +199,26 @@ local function activeQuest()
 	end)
 	return out
 end
+-- SERVER TRUTH (QDH.Data is the server payload: GetQuestData + QuestData event, dump:87750-87762).
+-- QuestProgress[questKey] is the real credited count; DailyQuest is the assigned daily. Use these to prove
+-- kills actually credit and that re-firing RequestDailyQuest really re-rolls (not just a client visual).
+local function questProgress(key)
+	local out = 0
+	pcall(function()
+		local d = peek and peek(QDH.Data)
+		local qp = d and d.QuestProgress
+		if qp and key then out = tonumber(qp[key]) or 0 end
+	end)
+	return out
+end
+local function dailyKey()
+	local out
+	pcall(function()
+		local d = peek and peek(QDH.Data)
+		out = d and d.DailyQuest
+	end)
+	return out
+end
 local function matchTarget(char, want)
 	local hay = string.lower(char.Name)
 	local mn = char:GetAttribute("ModelName")
@@ -482,16 +502,12 @@ if not q and FORCE_ACCEPT then
 end
 local want = q and q.target
 local goal = q and q.count or 1
-
--- resume progress only if it matches the current quest target
-if not (progress.name == want) then
-	progress = { name = want, done = 0, hops = 0 }
-	saveProgress()
-end
-local done = progress.done or 0
+local qkey = q and q.key
+-- done is the SERVER's credited progress, not our local kill count (proves it's real, not visual)
+local done = qkey and questProgress(qkey) or 0
 
 if want then
-	print(string.format("target=%s goal=%d done=%d", tostring(want), goal, done))
+	print(string.format("target=%s goal=%d serverProgress=%d (key=%s)", tostring(want), goal, done, tostring(qkey)))
 else
 	print("no readable KILL daily (done today / wrong world) - hunting Carl as fallback target")
 	want = "Carl"
@@ -508,37 +524,42 @@ while LP.Character and LP.Character.Parent do
 	local now = os.clock()
 	local wnow = os.time()
 
-	-- 1) did our current target just die? (was locked, now gone/dead)
+	-- 1) a target died -> clear this server. Completion is judged by the SERVER's QuestProgress, not our count.
 	if cur and ((not cur.char or not cur.char.Parent) or (cur.hum and cur.hum.Health <= 0)) then
-		done = done + 1
-		progress.done = done
-		saveProgress()
 		dailyAim = nil
 		cur = nil
-		-- record THIS server as cleared now (its target will respawn after its cycle)
 		roster[game.JobId] = { place = game.PlaceId, cleared = wnow }
 		saveRoster()
-		progress.hops = 0 -- we found one; reset the dry-streak
-		saveProgress()
 		campStart = nil
-		print(string.format("KILL %s  %d/%d  (server %s cleared, next here ~%s)",
-			tostring(want), done, goal, tostring(game.JobId):sub(1, 8), fmtSec(cycleFor(want))))
-		if done >= goal then
-			print(string.format("DAILY COMPLETE: %d %s kills. Auto-claiming next mission...", done, tostring(want)))
-			local nq = rollDaily()
-			if nq and nq.target then
-				want = nq.target
-				goal = nq.count or 1
-				progress = { name = want, done = 0, hops = 0 }
-				saveProgress()
-				done = 0
-				cur = nil
-				print(string.format("NEW MISSION: target=%s goal=%d", tostring(want), goal))
-			else
-				print("no new mission rolled yet (server may be day-locked) - retrying in 20s")
-				task.wait(20)
-			end
+		print(string.format("KILL %s (server %s cleared)", tostring(want), tostring(game.JobId):sub(1, 8)))
+	end
+
+	-- server-truth progress; only "complete" when the server actually credited it
+	if qkey then done = questProgress(qkey) end
+	if qkey and goal and done >= goal then
+		local oldDaily = dailyKey()
+		print(string.format("DAILY COMPLETE (server progress %d/%d). Re-rolling next mission...", done, goal))
+		local nq = rollDaily()
+		local newDaily = dailyKey()
+		if (nq and nq.key and nq.key ~= qkey) or (newDaily and newDaily ~= oldDaily) then
+			q = nq
+			qkey = nq and nq.key
+			want = nq and nq.target
+			goal = nq and nq.count or 1
+			done = qkey and questProgress(qkey) or 0
+			cur = nil
+			print(string.format("RE-ROLL REAL: key=%s target=%s goal=%d (server DailyQuest=%s)",
+				tostring(qkey), tostring(want), goal, tostring(newDaily)))
+		else
+			print("RE-ROLL NOT CONFIRMED: server DailyQuest unchanged -> bypass is VISUAL only. Retrying in 20s.")
+			task.wait(20)
 		end
+	end
+
+	-- periodic proof the SERVER is crediting kills (if this never climbs, the daily is not real)
+	if qkey and now - lastLog >= 5 then
+		lastLog = now
+		print(string.format("server progress: %d/%d (%s)", done, goal or 0, tostring(want)))
 	end
 
 	-- 2) find a live target on this server
