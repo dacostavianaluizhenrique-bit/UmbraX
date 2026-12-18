@@ -1,0 +1,491 @@
+-- UmbraXDaily v3 - cross-server BOSS hunt (Carl etc), persistent. LOCAL standalone, but it now AUTO-RELOADS
+-- itself after every teleport so one exec keeps farming across server hops until the daily is done.
+--
+-- How it works (all confirmed from the dump + owner tests):
+--   * Accept the daily (RequestDailyQuest, dump:96241) -> QuestDataHandler gives {target,count}.
+--   * Target present on THIS server?  Map.NPCs child / Spawned_<name> (BossSpawnState dump:80946) OR HitboxUtil
+--     scan. If yes -> lock (machine.lockOnTarget) + ki-blast (PlayerInputHandler dispatcher) until it dies.
+--   * On a kill: record (jobId -> cleared time) to a FILE that is NEVER wiped, and the kill COUNT to a file.
+--     Carl respawn = 540s (RespawnDelay dump:75116); we also LEARN the real gap from observed despawn->spawn.
+--   * If no live target here: world-hop for a fresh server via the GAME's own hopper
+--     (net:InvokeServer("TeleportToWorld", placeId) - same call UmbraX uses, dump/UltraInstinct 10695). Each new
+--     server re-runs this script (autoload) and we skip JobIds we already cleared.
+--   * After too many empty hops: rejoin the one server whose countdown is due soonest via
+--     TeleportService:TeleportToPlaceInstance(placeId, jobId, LP) (proven on Delta), ~40s early, and camp there
+--     until it spawns, then kill.
+--   * Survives teleports: queue_on_teleport re-runs this script's own source on the next server.
+--
+-- NOTE: some daily mobs are tied to a specific world (Carl=Wasteland/Earth, Yardrat=Planet Yardrat, etc).
+-- The script world-hops within the place you start on; to chase a different world, run it while on that world.
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local CS = game:GetService("CollectionService")
+local TS = game:GetService("TeleportService")
+local LP = Players.LocalPlayer
+
+-- wait for the game to finish loading (this script re-runs BEFORE the place is ready after a hop)
+pcall(function()
+	repeat task.wait(0.25) until game:IsLoaded()
+end)
+task.wait(1)
+
+local net, bus, HitboxUtil, QDH, Quests, peek
+pcall(function() net = require(RS.Modules.Library.Network) end)
+pcall(function() bus = require(RS.Modules.Library.EventBus) end)
+pcall(function() HitboxUtil = require(RS.Modules.Shared.HitboxUtil) end)
+pcall(function() Quests = require(RS.Modules.Quests.Quests) end)
+pcall(function() QDH = require(RS.Modules.Quests.QuestDataHandler) end)
+pcall(function() peek = require(RS.Modules.Library.Fusion).peek end)
+
+-- ---- tuning (one block) ----
+local EARTH = 71315343      -- DBR Earth place id (Wasteland/Desert/Tropical are Earth islands)
+local FORCE_ACCEPT = true   -- always try to accept if a daily isn't readable
+local ARRIVE = 6            -- stand this close to Dracius for his prompt
+local SETTLE = 14           -- max TP retries to reach Dracius
+local SCAN = 320            -- enemy scan radius (st)
+local BLAST_RANGE = 150     -- blast reaches this far; beyond it we hop toward the mob
+local STANDOFF = 70         -- hop landing distance from a mob
+local SAFE_MIN = 40         -- closer than this, back off so we're not in melee
+local BLAST_INTERVAL = 0.15
+local TP_CD = 0.6           -- min s between movement teleports
+local BOSS_DEFAULT_CYCLE = 540  -- s; Carl respawn (dump:75116); learned per-name from real gaps
+local HOP_LIMIT = 10        -- world-hops with no live target before falling back to rejoin-a-countdown server
+local REJOIN_LEAD = 40      -- rejoin a known server this many s before its respawn is due
+local CAMP_MAX = 900        -- s to camp a server waiting for its respawn before giving up
+
+local ROSTER_FILE = "0A/daily_roster.txt"   -- per-server cleared log (NEVER deleted)
+local PROGRESS_FILE = "0A/daily_progress.txt" -- current daily target/kill-count/hop-count
+local CYCLE_FILE = "0A/boss_cycle.txt"        -- learned respawn interval per boss name
+
+local function root()
+	local ch = LP.Character
+	if not ch then return end
+	return ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChildOfClass("BasePart")
+end
+local function getMachine()
+	local m
+	pcall(function() m = bus and bus:Invoke("GetPlayerMachine") end)
+	if m then return m end
+end
+
+-- ---- autoload: survive teleports by re-running the HOSTED copy (proven pattern, HttpGet url,false busts cache) ----
+local HOSTED_URL = "https://raw.githubusercontent.com/dacostavianaluizhenrique-bit/UmbraX/main/UmbraXDaily.lua"
+local QT = (queue_on_teleport) or (queueonteleport) or (syn and syn.queue_on_teleport)
+	or (fluxus and fluxus.queue_on_teleport) or (delta and delta.queue_on_teleport) or nil
+if QT then
+	-- re-runs the latest hosted copy on every server after a hop
+	pcall(QT, 'loadstring(game:HttpGet("' .. HOSTED_URL .. '", false))()')
+end
+
+-- ---- teleport helpers ----
+local function worldHop(placeId)
+	pcall(function() net:InvokeServer("TeleportToWorld", placeId) end)
+end
+local function rejoinInstance(placeId, jobId)
+	pcall(function() TS:TeleportToPlaceInstance(placeId, jobId, LP) end)
+end
+
+-- ---- persistent files ----
+local roster = {} -- jobId -> { place = number, cleared = unix }
+pcall(function()
+	local raw = readfile and readfile(ROSTER_FILE)
+	if type(raw) == "string" then
+		for line in raw:gmatch("[^\r\n]+") do
+			local j, pl, cl = line:match("^(.-)|(%d+)|(%d+)$")
+			if j then roster[j] = { place = tonumber(pl), cleared = tonumber(cl) } end
+		end
+	end
+end)
+local function saveRoster()
+	pcall(function()
+		makefolder("0A")
+		local out = {}
+		for j, r in pairs(roster) do
+			out[#out + 1] = j .. "|" .. r.place .. "|" .. math.floor(r.cleared)
+		end
+		writefile(ROSTER_FILE, table.concat(out, "\n"))
+	end)
+end
+
+local cycle = {} -- name -> learned seconds
+pcall(function()
+	local raw = readfile and readfile(CYCLE_FILE)
+	if type(raw) == "string" then
+		for line in raw:gmatch("[^\r\n]+") do
+			local n, c = line:match("^(.-)|(%d+)$")
+			if n then cycle[n] = tonumber(c) end
+		end
+	end
+end)
+local function saveCycle()
+	pcall(function()
+		makefolder("0A")
+		local out = {}
+		for n, c in pairs(cycle) do out[#out + 1] = n .. "|" .. math.floor(c) end
+		writefile(CYCLE_FILE, table.concat(out, "\n"))
+	end)
+end
+local function cycleFor(name)
+	return cycle[name] or BOSS_DEFAULT_CYCLE
+end
+
+local progress = { name = nil, done = 0, hops = 0 }
+pcall(function()
+	local raw = readfile and readfile(PROGRESS_FILE)
+	if type(raw) == "string" then
+		local n, d, h = raw:match("^(.-)|(%d+)|(%d+)$")
+		if n then progress = { name = n, done = tonumber(d), hops = tonumber(h) } end
+	end
+end)
+local function saveProgress()
+	pcall(function()
+		makefolder("0A")
+		writefile(PROGRESS_FILE, tostring(progress.name or "-") .. "|" .. (progress.done or 0) .. "|" .. (progress.hops or 0))
+	end)
+end
+
+-- ---- quest reading ----
+local function activeQuest()
+	local out
+	pcall(function()
+		local d = peek and peek(QDH.Data)
+		local cq = d and d.CurrentQuest
+		local q = cq and Quests and Quests[cq]
+		if q and q.Requirements and q.Requirements.Type == "Kill" then
+			out = { key = cq, target = q.Requirements.Target, count = q.Requirements.Count or 1 }
+		end
+	end)
+	return out
+end
+local function matchTarget(char, want)
+	local hay = string.lower(char.Name)
+	local mn = char:GetAttribute("ModelName")
+	if type(mn) == "string" then hay = hay .. "|" .. string.lower(mn) end
+	local k = char:GetAttribute("Key")
+	if type(k) == "string" then hay = hay .. "|" .. string.lower(k) end
+	if want then return hay:find(string.lower(want), 1, true) ~= nil end
+end
+local function fmtHMS(s)
+	if s < 0 then s = 0 end
+	return string.format("%02i:%02i:%02i", math.floor(s / 3600), math.floor(s / 60) % 60, s % 60)
+end
+local function fmtSec(s)
+	if s < 0 then s = 0 end
+	return string.format("%02d:%02d", math.floor(s / 60), s % 60)
+end
+local function nextDaily()
+	local now = os.time()
+	local t = os.date("!*t", now)
+	local secs = os.time({ year = t.year, month = t.month, day = t.day + 1, hour = 0, min = 0, sec = 0 }) - now
+	if secs < 0 then secs = secs + 86400 end
+	return secs
+end
+local function hopTo(hrp, pos)
+	pcall(function()
+		hrp.CFrame = CFrame.new(pos, pos + Vector3.new(0, 0, -1))
+		hrp.Position = pos
+		hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+	end)
+end
+
+-- ---- combat ----
+local dispFn, dispSelf
+local function dispatcher()
+	if dispFn then return dispFn, dispSelf end
+	local ok, mod = pcall(function() return require(RS.Client.Input.PlayerInputHandler) end)
+	if not (ok and type(mod) == "table") then return nil end
+	local function hunt(t, depth)
+		if type(t) ~= "table" or depth > 2 then return nil end
+		local g = rawget(t, "handleInput")
+		if type(g) == "function" then return g, t end
+		for _, v in pairs(t) do
+			if type(v) == "table" then
+				local f2, o2 = hunt(v, depth + 1)
+				if f2 then return f2, o2 end
+			end
+		end
+	end
+	local f, o = hunt(mod, 0)
+	if f then dispFn, dispSelf = f, o end
+	return f, o
+end
+local function blast()
+	local f, s = dispatcher()
+	if not f then return end
+	task.spawn(function()
+		pcall(function() f(s, nil, false, { IsMobile = true, KeyCode = Enum.KeyCode.Q, UserInputState = Enum.UserInputState.Begin }) end)
+		task.wait(0.06)
+		pcall(function() f(s, nil, false, { IsMobile = true, KeyCode = Enum.KeyCode.Q, UserInputState = Enum.UserInputState.End }) end)
+	end)
+end
+
+-- ---- boss presence (live signal: workspace.Map.NPCs + Spawned_<name>) ----
+local mapNpcs
+pcall(function()
+	local map = workspace:FindFirstChild("Map") or workspace:WaitForChild("Map", 5)
+	mapNpcs = map and map.NPCs
+end)
+local function spawnAttr(n)
+	return "Spawned_" .. tostring(n):gsub("[^%w_]", "")
+end
+local function bossModel(name)
+	if not mapNpcs or not name then return nil end
+	return mapNpcs:FindFirstChild(name)
+end
+local function bossPresent(name)
+	if not mapNpcs or not name then return false end
+	return mapNpcs:FindFirstChild(name) ~= nil or mapNpcs:GetAttribute(spawnAttr(name)) == true
+end
+-- learn the real respawn gap per boss from observed despawn->spawn transitions (refine cycle)
+if mapNpcs then
+	local lastSeenAbsent = {}
+	mapNpcs.ChildAdded:Connect(function(c)
+		local gap = lastSeenAbsent[c.Name] and (os.time() - lastSeenAbsent[c.Name]) or nil
+		if gap and gap >= 30 and gap <= 3600 then
+			cycle[c.Name] = math.floor((cycle[c.Name] or BOSS_DEFAULT_CYCLE) * 0.4 + gap * 0.6)
+			saveCycle()
+		end
+	end)
+	mapNpcs.ChildRemoved:Connect(function(c)
+		lastSeenAbsent[c.Name] = os.time()
+	end)
+end
+
+-- ---- find a live target (HitboxUtil); move toward the boss model if present but out of scan range ----
+local function findTarget(hrp, want)
+	if not (hrp and HitboxUtil) then return nil end
+	for _, e in ipairs(HitboxUtil.GetEnemiesInRadius(hrp.Position, SCAN, {}, nil)) do
+		if e.Character and e.Hitbox and matchTarget(e.Character, want) then
+			return { char = e.Character, hum = e.Humanoid, hitbox = e.Hitbox }
+		end
+	end
+end
+local function nearestCountdownServer(myJob)
+	local bestJob, bestPlace, bestRemain
+	local wnow = os.time()
+	for j, r in pairs(roster) do
+		if j ~= myJob then
+			local remain = (r.cleared + cycleFor(want)) - wnow
+			if remain > -REJOIN_LEAD and (not bestRemain or remain < bestRemain) then
+				bestJob, bestPlace, bestRemain = j, r.place, remain
+			end
+		end
+	end
+	return bestJob, bestPlace, bestRemain
+end
+
+-- ---- Dracius + accept ----
+local function modelPos(m)
+	local pos
+	pcall(function() pos = m:GetPivot().Position end)
+	if not pos then
+		local pp = m.PrimaryPart or m:FindFirstChildOfClass("BasePart")
+		if pp then pos = pp.Position end
+	end
+	return pos
+end
+local function findPrompt(model)
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("ProximityPrompt") then return d end
+	end
+end
+local function findDracius()
+	local hrp = root()
+	local bestModel, bestPos, bestD
+	for _, g in ipairs(CS:GetTagged("QuestGiver")) do
+		local pos = modelPos(g)
+		if pos then
+			local isD = string.lower(g.Name):find("dracius", 1, true) ~= nil
+				or string.lower(tostring(g:GetAttribute("ModelName"))):find("dracius", 1, true) ~= nil
+			if isD then return g, pos end
+			local d = hrp and (pos - hrp.Position).Magnitude or 0
+			if not bestModel or d < bestD then bestModel, bestPos, bestD = g, pos, d end
+		end
+	end
+	if bestModel then return bestModel, bestPos end
+	local w = workspace:FindFirstChild("Dracius", true)
+	if w then return w, modelPos(w) end
+end
+local function goToDraciusAndAccept()
+	local hrp = root()
+	if not hrp then return false end
+	local npc, npcPos = findDracius()
+	if not npc or not npcPos then print("Dracius not found here"); return false end
+	local dir = Vector3.new(hrp.Position.X - npcPos.X, 0, hrp.Position.Z - npcPos.Z)
+	if dir.Magnitude < 0.5 then dir = Vector3.new(1, 0, 0) end
+	local dest = npcPos + dir.Unit * ARRIVE
+	for _ = 1, SETTLE do
+		local r = root()
+		if r and (r.Position - npcPos).Magnitude <= ARRIVE + 2 then break end
+		hopTo(r, dest)
+		task.wait(0.05)
+	end
+	local prompt = findPrompt(npc)
+	if prompt and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, prompt) end
+	task.wait(1.2)
+	pcall(function() net:FireServer("RequestDailyQuest") end)
+	task.wait(0.4)
+	pcall(function() net:FireServer("RequestDailyQuest") end)
+	return true
+end
+local function waitForQuest(maxSec)
+	local deadline = os.clock() + maxSec
+	local q
+	repeat
+		q = activeQuest()
+		if not q then task.wait(0.4) end
+	until q or os.clock() >= deadline
+	return q
+end
+
+-- =================== RUN ===================
+print("=== UmbraXDaily v3 (cross-server boss hunt) ===")
+print("job=" .. tostring(game.JobId) .. " place=" .. tostring(game.PlaceId) .. " next daily in " .. fmtHMS(nextDaily()))
+if not net then print("FATAL: no Network"); return "no net" end
+if not HitboxUtil then print("FATAL: no HitboxUtil"); return "no hitboxutil" end
+
+local q = activeQuest()
+if not q then
+	pcall(function() net:FireServer("RequestDailyQuest") end)
+	q = waitForQuest(8)
+end
+if not q and FORCE_ACCEPT then
+	goToDraciusAndAccept()
+	q = waitForQuest(15)
+end
+local want = q and q.target
+local goal = q and q.count or 1
+
+-- resume progress only if it matches the current quest target
+if not (progress.name == want) then
+	progress = { name = want, done = 0, hops = 0 }
+	saveProgress()
+end
+local done = progress.done or 0
+
+if want then
+	print(string.format("target=%s goal=%d done=%d", tostring(want), goal, done))
+else
+	print("no readable KILL daily (done today / wrong world) - hunting Carl as fallback target")
+	want = "Carl"
+end
+
+local machine = getMachine()
+local cur, lastBlast, lastHop, lastLog = nil, 0, 0, 0
+local campStart = nil
+
+while LP.Character and LP.Character.Parent do
+	machine = getMachine() or machine
+	local hrp = root()
+	local now = os.clock()
+	local wnow = os.time()
+
+	-- 1) did our current target just die? (was locked, now gone/dead)
+	if cur and ((not cur.char or not cur.char.Parent) or (cur.hum and cur.hum.Health <= 0)) then
+		done = done + 1
+		progress.done = done
+		saveProgress()
+		if machine then machine.lockOnTarget = nil end
+		cur = nil
+		-- record THIS server as cleared now (its target will respawn after its cycle)
+		roster[game.JobId] = { place = game.PlaceId, cleared = wnow }
+		saveRoster()
+		progress.hops = 0 -- we found one; reset the dry-streak
+		saveProgress()
+		campStart = nil
+		print(string.format("KILL %s  %d/%d  (server %s cleared, next here ~%s)",
+			tostring(want), done, goal, tostring(game.JobId):sub(1, 8), fmtSec(cycleFor(want))))
+		if done >= goal then
+			print(string.format("DAILY COMPLETE: %d %s kills. Claim at Dracius. Next daily in %s",
+				done, tostring(want), fmtHMS(nextDaily())))
+			break
+		end
+	end
+
+	-- 2) find a live target on this server
+	local found = findTarget(hrp, want)
+	if not found and bossPresent(want) then
+		-- spawned but maybe out of scan radius -> move to the model, then next tick scans it
+		local bm = bossModel(want)
+		local bp = bm and modelPos(bm)
+		if bp and hrp and (bp - hrp.Position).Magnitude > SCAN - 40 then
+			hopTo(hrp, bp - Vector3.new(0, 0, 0) + (hrp.Position - bp).Unit * STANDOFF)
+		end
+	end
+	cur = found or cur
+
+	-- 3) engage if we have a live target
+	if cur and cur.hitbox then
+		local tp = cur.hitbox.Position
+		local delta = tp - hrp.Position
+		local d = delta.Magnitude
+		local flat = Vector3.new(delta.X, 0, delta.Z)
+		if flat.Magnitude < 0.5 then flat = Vector3.new(1, 0, 0) end
+		flat = flat.Unit
+		if now - lastHop >= TP_CD then
+			if d > BLAST_RANGE then
+				hopTo(hrp, tp - flat * STANDOFF)
+				lastHop = now
+			elseif d < SAFE_MIN then
+				hopTo(hrp, hrp.Position - flat * 40)
+				lastHop = now
+			end
+		end
+		if machine then
+			machine.lockOnTarget = cur.hitbox
+			machine.lockOnPoint = tp
+		end
+		if now - lastBlast >= BLAST_INTERVAL then
+			blast()
+			lastBlast = now
+		end
+	else
+		-- 4) NO live target here -> advance across servers (camping when we deliberately rejoined a countdown server)
+		if campStart then
+			-- we are on the rejoin server waiting for its respawn
+			if wnow - campStart > CAMP_MAX then
+				campStart = nil
+				progress.hops = HOP_LIMIT -- force a fresh hunt next
+				saveProgress()
+			end
+		else
+			local myJob = game.JobId
+			local hereCleared = roster[myJob]
+			local dueHere = hereCleared and ((hereCleared.cleared + cycleFor(want)) - wnow) or nil
+
+			if progress.hops < HOP_LIMIT then
+				-- hunt for a live one on a fresh random server (autoload re-runs us there)
+				progress.hops = (progress.hops or 0) + 1
+				saveProgress()
+				if now - lastLog >= 6 then
+					print(string.format("no %s here - world-hopping for a fresh server (dry hop %d/%d)", tostring(want), progress.hops, HOP_LIMIT))
+					lastLog = now
+				end
+				worldHop(EARTH)
+			else
+				-- no luck hopping -> rejoin the server whose respawn is closest, then camp it
+				local j, place, remain = nearestCountdownServer(myJob)
+				if j then
+					print(string.format("dry streak: rejoin server %s in ~%s for %s respawn", tostring(j):sub(1, 8), fmtSec(remain), tostring(want)))
+					rejoinInstance(place, j)
+					-- on arrival (autoload), set camp by detecting our job is the rejoin target; we mark via progress
+					campStart = wnow -- best-effort; on reload the new run camps if it's the soonest server
+				else
+					-- nothing known to rejoin; rest and re-hunt
+					progress.hops = 0
+					saveProgress()
+					if now - lastLog >= 10 then print("no countdown server known yet - resetting hunt") lastLog = now end
+				end
+			end
+
+			-- if THIS server is about to respawn our target and we're not dry-streaking elsewhere, camp it
+			if dueHere and dueHere > 0 and dueHere <= REJOIN_LEAD then
+				campStart = wnow - (CAMP_MAX - dueHere) -- start a camp that ends right when it spawns
+				print(string.format("camping this server - %s respawns in ~%s", tostring(want), fmtSec(dueHere)))
+			end
+		end
+	end
+
+	task.wait(0.05)
+end
+return "done"
