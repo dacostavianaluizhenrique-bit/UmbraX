@@ -4,7 +4,7 @@
 -- How it works (all confirmed from the dump + owner tests):
 --   * Accept the daily (RequestDailyQuest, dump:96241) -> QuestDataHandler gives {target,count}.
 --   * Target present on THIS server?  Map.NPCs child / Spawned_<name> (BossSpawnState dump:80946) OR HitboxUtil
---     scan. If yes -> lock (machine.lockOnTarget) + ki-blast (PlayerInputHandler dispatcher) until it dies.
+--     scan. If yes -> aim via the KiBlastState.launch fake-target patch (NOT real lock-on) + tap Q until it dies.
 --   * On a kill: record (jobId -> cleared time) to a FILE that is NEVER wiped, and the kill COUNT to a file.
 --     Carl respawn = 540s (RespawnDelay dump:75116); we also LEARN the real gap from observed despawn->spawn.
 --   * If no live target here: world-hop for a fresh server via the GAME's own hopper
@@ -220,6 +220,35 @@ local function blast()
 		pcall(function() f(s, nil, false, { IsMobile = true, KeyCode = Enum.KeyCode.Q, UserInputState = Enum.UserInputState.End }) end)
 	end)
 end
+-- PROVEN AIM (copied from UmbraX Fight.abInstall, dump line 12035: "NO LOCK-ON ANYMORE, the aim channel is the
+-- KiBlastState.launch patch"). We must NOT set machine.lockOnTarget (that's the game's real lock-on = it ORBITS the
+-- camera and spins the character). Instead we swap in a FAKE lockOnTarget only inside launch, call the real launch,
+-- restore. dailyAim is a Vector3 updated each tick to the target's live position.
+local dailyAim = nil
+local launchPatched = false
+local function patchLaunch()
+	if launchPatched then return true end
+	local okK, KB = pcall(function() return require(RS.Client.Input.PlayerInputHandler.CharacterSkills.KiBlastState) end)
+	local real = (okK and type(KB) == "table") and rawget(KB, "launch") or nil
+	if type(real) ~= "function" then return false end
+	KB.launch = function(self, c, ...)
+		if dailyAim and c then
+			local prev = c.lockOnTarget
+			c.lockOnTarget = {
+				FindFirstChild = function()
+					return nil
+				end,
+				Position = dailyAim,
+			}
+			local okL = pcall(real, self, c, ...)
+			c.lockOnTarget = prev
+			if okL then return end
+		end
+		pcall(real, self, c, ...)
+	end
+	launchPatched = true
+	return true
+end
 
 -- ---- boss presence (live signal: workspace.Map.NPCs + Spawned_<name>) ----
 local mapNpcs
@@ -418,7 +447,7 @@ while LP.Character and LP.Character.Parent do
 		done = done + 1
 		progress.done = done
 		saveProgress()
-		if machine then machine.lockOnTarget = nil end
+		dailyAim = nil
 		cur = nil
 		-- record THIS server as cleared now (its target will respawn after its cycle)
 		roster[game.JobId] = { place = game.PlaceId, cleared = wnow }
@@ -462,10 +491,9 @@ while LP.Character and LP.Character.Parent do
 			hrp.CFrame = CFrame.new(perch) * rot
 			hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
 		end)
-		if machine then
-			machine.lockOnTarget = cur.hitbox
-			machine.lockOnPoint = tp
-		end
+		-- aim via the launch-patch fake target (NOT machine.lockOnTarget - real lock-on = orbit/spin + locked cam)
+		dailyAim = tp
+		patchLaunch()
 		if now - lastBlast >= BLAST_INTERVAL then
 			blast()
 			lastBlast = now
