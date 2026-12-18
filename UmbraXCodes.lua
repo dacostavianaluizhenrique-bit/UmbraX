@@ -33,16 +33,21 @@ local REDEEM_GAP = 0.5
 local ONLY_TEST = false -- true = log failures but do NOT actually redeem (dry run); false = redeem for real
 
 -- ---- scrape -> candidate tokens ----
+-- Codes live in attributes (verified in the live HTML): data-code="X", aria-label="Copy code X",
+-- data-search-terms="[&quot;X&quot;,...]". Pull from all three, then the RedeemCode test filters junk.
 local function extractCodes(html)
 	local out = {}
 	if type(html) ~= "string" then return out end
-	local txt = html:gsub("</?(li|tr|p|div|h[1-6]|td|th|code|strong|b|ul|table)[^>]*>", "\n")
-	txt = txt:gsub("<br%s*/?>", "\n")
-	txt = txt:gsub("<[^>]+>", " ")
-	for line in txt:gmatch("[^\n]+") do
-		-- "CODE : reward" / "CODE - reward" rows -> take the leading token
-		local cand = line:match("^%s*([A-Za-z0-9_?!%-]{5,22})%s*[:%-%–=]")
-		if cand then out[#out + 1] = cand end
+	local function addc(c)
+		if type(c) ~= "string" then return end
+		c = c:gsub("&quot;", "")
+		c = c:match("^%s*(.-)%s*$") or c
+		if c and #c >= 4 and #c <= 24 and c:find("%a") then out[#out + 1] = c end
+	end
+	for c in html:gmatch('data%-code="([^"]+)"') do addc(c) end
+	for c in html:gmatch('Copy code ([^"]+)') do addc(c) end
+	for blob in html:gmatch('data%-search%-terms="([^"]+)"') do
+		for c in blob:gmatch('&quot;([^&]+)&quot;') do addc(c) end
 	end
 	return out
 end
@@ -51,7 +56,7 @@ local function gatherCodes()
 	local function push(c)
 		if type(c) == "string" then
 			local k = c:lower()
-			if #c >= 5 and #c <= 22 and not seen[k] then
+			if #c >= 4 and #c <= 24 and not seen[k] then
 				seen[k] = true
 				list[#list + 1] = c
 			end
