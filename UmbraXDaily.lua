@@ -53,6 +53,8 @@ local HOP_LIMIT = 50        -- world-hops with no live target before falling bac
 local REJOIN_LEAD = 40      -- rejoin a known server this many s before its respawn is due
 local HOP_COOLDOWN = 6      -- s between new-server hop attempts (stop the spam)
 local CHECK_COOLDOWN = 600  -- s: don't re-hop to a server we checked (no Carl) within this window
+local PICK_TARGET = nil     -- e.g. "Carl": reroll dailies until you get that mission (nil = take any)
+local REROLL_MAX = 15       -- max re-fires of RequestDailyQuest to try to land PICK_TARGET
 local CAMP_MAX = 900        -- s to camp a server waiting for its respawn before giving up
 
 local ROSTER_FILE = "0A/daily_roster.txt"   -- per-server cleared log (NEVER deleted)
@@ -443,6 +445,26 @@ local function waitForQuest(maxSec)
 	until q or os.clock() >= deadline
 	return q
 end
+-- fire RequestDailyQuest to (re)roll a daily, then read it
+local function requestNew()
+	pcall(function() net:FireServer("RequestDailyQuest") end)
+	return waitForQuest(4)
+end
+-- take a daily; if PICK_TARGET is set, re-fire until the rolled target matches (works only if the server
+-- re-rolls on repeated calls - owner's re-exec evidence says it does)
+local function rollDaily()
+	local q = activeQuest() or requestNew()
+	if PICK_TARGET and q and string.lower(tostring(q.target)) ~= string.lower(PICK_TARGET) then
+		for _ = 1, REROLL_MAX do
+			local nq = requestNew()
+			if nq then
+				q = nq
+				if string.lower(tostring(nq.target)) == string.lower(PICK_TARGET) then break end
+			end
+		end
+	end
+	return q
+end
 
 -- =================== RUN ===================
 print("=== UmbraXDaily v3 (cross-server boss hunt) ===")
@@ -451,9 +473,8 @@ if not net then print("FATAL: no Network"); return "no net" end
 if not HitboxUtil then print("FATAL: no HitboxUtil"); return "no hitboxutil" end
 
 local q = activeQuest()
-if not q then
-	pcall(function() net:FireServer("RequestDailyQuest") end)
-	q = waitForQuest(8)
+if not q or (PICK_TARGET and string.lower(tostring(q.target)) ~= string.lower(PICK_TARGET)) then
+	q = rollDaily()
 end
 if not q and FORCE_ACCEPT then
 	goToDraciusAndAccept()
@@ -503,9 +524,20 @@ while LP.Character and LP.Character.Parent do
 		print(string.format("KILL %s  %d/%d  (server %s cleared, next here ~%s)",
 			tostring(want), done, goal, tostring(game.JobId):sub(1, 8), fmtSec(cycleFor(want))))
 		if done >= goal then
-			print(string.format("DAILY COMPLETE: %d %s kills. Claim at Dracius. Next daily in %s",
-				done, tostring(want), fmtHMS(nextDaily())))
-			break
+			print(string.format("DAILY COMPLETE: %d %s kills. Auto-claiming next mission...", done, tostring(want)))
+			local nq = rollDaily()
+			if nq and nq.target then
+				want = nq.target
+				goal = nq.count or 1
+				progress = { name = want, done = 0, hops = 0 }
+				saveProgress()
+				done = 0
+				cur = nil
+				print(string.format("NEW MISSION: target=%s goal=%d", tostring(want), goal))
+			else
+				print("no new mission rolled yet (server may be day-locked) - retrying in 20s")
+				task.wait(20)
+			end
 		end
 	end
 
