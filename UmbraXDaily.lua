@@ -42,9 +42,10 @@ local EARTH = 71315343      -- DBR Earth place id (Wasteland/Desert/Tropical are
 local FORCE_ACCEPT = true   -- always try to accept if a daily isn't readable
 local ARRIVE = 6            -- stand this close to Dracius for his prompt
 local SETTLE = 14           -- max TP retries to reach Dracius
-local SCAN = 320            -- enemy scan radius (st)
+local SCAN = 1800           -- enemy scan radius (st) - big enough to find a boss on a far/high rock
 local BLAST_RANGE = 150     -- blast reaches this far; beyond it we hop toward the mob
-local STANDOFF = 70         -- hop landing distance from a mob
+local STANDOFF = 60         -- perch distance from the target
+local PERCH_Y = 6           -- perch this far above the target's hitbox so we stay level on its rock (no falling)
 local SAFE_MIN = 40         -- closer than this, back off so we're not in melee
 local BLAST_INTERVAL = 0.15
 local TP_CD = 0.6           -- min s between movement teleports
@@ -181,9 +182,10 @@ local function nextDaily()
 	return secs
 end
 local function hopTo(hrp, pos)
+	-- position only, keep our rotation (the old forced lookAt caused the spin)
 	pcall(function()
-		hrp.CFrame = CFrame.new(pos, pos + Vector3.new(0, 0, -1))
-		hrp.Position = pos
+		local rot = hrp.CFrame - hrp.Position
+		hrp.CFrame = CFrame.new(pos) * rot
 		hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
 	end)
 end
@@ -251,14 +253,45 @@ if mapNpcs then
 	end)
 end
 
--- ---- find a live target (HitboxUtil); move toward the boss model if present but out of scan range ----
+-- ---- find a live target ----
+-- Primary: HitboxUtil within a big radius (now 1800, so a far/high boss is caught).
+-- Fallback (throttled to 1s, cheap): scan workspace top level + one folder level for a live model matching the name.
+local lastFB, fbHit = 0, nil
 local function findTarget(hrp, want)
-	if not (hrp and HitboxUtil) then return nil end
-	for _, e in ipairs(HitboxUtil.GetEnemiesInRadius(hrp.Position, SCAN, {}, nil)) do
-		if e.Character and e.Hitbox and matchTarget(e.Character, want) then
-			return { char = e.Character, hum = e.Humanoid, hitbox = e.Hitbox }
+	if not hrp then return nil end
+	if HitboxUtil then
+		for _, e in ipairs(HitboxUtil.GetEnemiesInRadius(hrp.Position, SCAN, {}, nil)) do
+			if e.Character and e.Hitbox and matchTarget(e.Character, want) then
+				return { char = e.Character, hum = e.Humanoid, hitbox = e.Hitbox }
+			end
 		end
 	end
+	if want and os.clock() - lastFB >= 1 then
+		lastFB = os.clock()
+		fbHit = nil
+		local wl = string.lower(want)
+		for _, c in ipairs(workspace:GetChildren()) do
+			local list = { c }
+			if c:IsA("Folder") or c:IsA("Model") == false then
+				pcall(function()
+					for _, m in ipairs(c:GetChildren()) do list[#list + 1] = m end
+				end)
+			end
+			for _, m in ipairs(list) do
+				if m:IsA("Model") and (string.lower(m.Name):find(wl, 1, true)
+					or string.lower(tostring(m:GetAttribute("ModelName"))):find(wl, 1, true)) then
+					local hum = m:FindFirstChildOfClass("Humanoid")
+					local pp = m.PrimaryPart or m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildOfClass("BasePart")
+					if hum and hum.Health > 0 and pp then fbHit = { char = m, hum = hum, hitbox = pp } break end
+				end
+			end
+			if fbHit then break end
+		end
+	end
+	if fbHit and fbHit.char and fbHit.char.Parent and fbHit.hum and fbHit.hum.Health > 0 then
+		return fbHit
+	end
+	return nil
 end
 local function nearestCountdownServer(myJob)
 	local bestJob, bestPlace, bestRemain
@@ -415,22 +448,20 @@ while LP.Character and LP.Character.Parent do
 	cur = found or cur
 
 	-- 3) engage if we have a live target
-	if cur and cur.hitbox then
+	if cur and cur.hitbox and hrp then
 		local tp = cur.hitbox.Position
-		local delta = tp - hrp.Position
-		local d = delta.Magnitude
-		local flat = Vector3.new(delta.X, 0, delta.Z)
-		if flat.Magnitude < 0.5 then flat = Vector3.new(1, 0, 0) end
-		flat = flat.Unit
-		if now - lastHop >= TP_CD then
-			if d > BLAST_RANGE then
-				hopTo(hrp, tp - flat * STANDOFF)
-				lastHop = now
-			elseif d < SAFE_MIN then
-				hopTo(hrp, hrp.Position - flat * 40)
-				lastHop = now
-			end
-		end
+		-- perch level with the target so a boss on a high rock is reachable and we don't fall:
+		-- stay at ITS altitude, offset horizontally, re-pinned EVERY tick, preserving rotation (no forced
+		-- lookAt -> that was the spin). Camera is left alone.
+		local out = Vector3.new(hrp.Position.X - tp.X, 0, hrp.Position.Z - tp.Z)
+		if out.Magnitude < 1 then out = Vector3.new(1, 0, 0) end
+		out = out.Unit
+		local perch = tp + out * STANDOFF + Vector3.new(0, PERCH_Y, 0)
+		pcall(function()
+			local rot = hrp.CFrame - hrp.Position
+			hrp.CFrame = CFrame.new(perch) * rot
+			hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+		end)
 		if machine then
 			machine.lockOnTarget = cur.hitbox
 			machine.lockOnPoint = tp
