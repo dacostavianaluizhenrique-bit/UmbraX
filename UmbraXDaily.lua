@@ -52,6 +52,7 @@ local TP_CD = 0.6           -- min s between movement teleports
 local BOSS_DEFAULT_CYCLE = 540  -- s; Carl respawn (dump:75116); learned per-name from real gaps
 local HOP_LIMIT = 10        -- world-hops with no live target before falling back to rejoin-a-countdown server
 local REJOIN_LEAD = 40      -- rejoin a known server this many s before its respawn is due
+local HOP_COOLDOWN = 6      -- s between new-server hop attempts (stop the spam)
 local CAMP_MAX = 900        -- s to camp a server waiting for its respawn before giving up
 
 local ROSTER_FILE = "0A/daily_roster.txt"   -- per-server cleared log (NEVER deleted)
@@ -84,6 +85,41 @@ local function worldHop(placeId)
 end
 local function rejoinInstance(placeId, jobId)
 	pcall(function() TS:TeleportToPlaceInstance(placeId, jobId, LP) end)
+end
+-- Get OTHER live servers of a place from the Roblox public server list, so we can join a DIFFERENT one by JobId.
+local HttpService = game:GetService("HttpService")
+local function otherServers(placeId)
+	local out = {}
+	local ok, res = pcall(function()
+		return HttpService:RequestAsync({
+			Url = ("https://games.roblox.com/v1/games/%d/servers/Public?excludeFullServers=true&limit=100"):format(placeId),
+			Method = "GET",
+		})
+	end)
+	if ok and res and res.StatusCode == 200 then
+		pcall(function()
+			local j = HttpService:JSONDecode(res.Body)
+			for _, s in ipairs(j.data or {}) do
+				if s.id and s.id ~= game.JobId and (s.maxPlayers or 30) > 1 then
+					out[#out + 1] = s.id
+				end
+			end
+		end)
+	end
+	return out
+end
+-- pick a server we have NOT cleared recently (so its Carl can be alive/fresh), else any other server
+local function pickFreshServer(placeId, targetName)
+	local list = otherServers(placeId)
+	if #list == 0 then return nil, 0 end
+	local nowT = os.time()
+	for _, jid in ipairs(list) do
+		local r = roster[jid]
+		if not r or (nowT - r.cleared) >= cycleFor(targetName) then
+			return jid, #list -- never-cleared or due-to-have-respawned server
+		end
+	end
+	return list[1], #list
 end
 
 -- ---- persistent files ----
@@ -433,7 +469,7 @@ else
 end
 
 local machine = getMachine()
-local cur, lastBlast, lastHop, lastLog = nil, 0, 0, 0
+local cur, lastBlast, lastHop, lastLog, lastHopAttempt = nil, 0, 0, 0, 0
 local campStart = nil
 
 while LP.Character and LP.Character.Parent do
@@ -499,48 +535,28 @@ while LP.Character and LP.Character.Parent do
 			lastBlast = now
 		end
 	else
-		-- 4) NO live target here -> advance across servers (camping when we deliberately rejoined a countdown server)
-		if campStart then
-			-- we are on the rejoin server waiting for its respawn
-			if wnow - campStart > CAMP_MAX then
-				campStart = nil
-				progress.hops = HOP_LIMIT -- force a fresh hunt next
-				saveProgress()
-			end
-		else
-			local myJob = game.JobId
-			local hereCleared = roster[myJob]
-			local dueHere = hereCleared and ((hereCleared.cleared + cycleFor(want)) - wnow) or nil
-
-			if progress.hops < HOP_LIMIT then
-				-- hunt for a live one on a fresh random server (autoload re-runs us there)
-				progress.hops = (progress.hops or 0) + 1
-				saveProgress()
-				if now - lastLog >= 6 then
-					print(string.format("no %s here - world-hopping for a fresh server (dry hop %d/%d)", tostring(want), progress.hops, HOP_LIMIT))
-					lastLog = now
-				end
-				worldHop(EARTH)
+		-- No target on THIS server -> do a REAL new-server hop: pick another live Earth server by JobId (a Carl
+		-- may already be up there) and TeleportToPlaceInstance to it. Throttled; camp this server if listing fails.
+		dailyAim = nil
+		if now - lastHopAttempt >= HOP_COOLDOWN then
+			lastHopAttempt = now
+			local jid, count = pickFreshServer(game.PlaceId, want)
+			if jid then
+				print(string.format("no %s here -> hopping to another Earth server (job %s, %d listed)",
+					tostring(want), tostring(jid):sub(1, 8), count or 0))
+				rejoinInstance(game.PlaceId, jid)
+				task.wait(8) -- let the teleport land; the autoload re-runs us on the new server
 			else
-				-- no luck hopping -> rejoin the server whose respawn is closest, then camp it
-				local j, place, remain = nearestCountdownServer(myJob)
-				if j then
-					print(string.format("dry streak: rejoin server %s in ~%s for %s respawn", tostring(j):sub(1, 8), fmtSec(remain), tostring(want)))
-					rejoinInstance(place, j)
-					-- on arrival (autoload), set camp by detecting our job is the rejoin target; we mark via progress
-					campStart = wnow -- best-effort; on reload the new run camps if it's the soonest server
-				else
-					-- nothing known to rejoin; rest and re-hunt
-					progress.hops = 0
-					saveProgress()
-					if now - lastLog >= 10 then print("no countdown server known yet - resetting hunt") lastLog = now end
+				if now - lastLog >= 15 then
+					lastLog = now
+					local hereCleared = roster[game.JobId]
+					local dueHere = hereCleared and ((hereCleared.cleared + cycleFor(want)) - wnow)
+					if dueHere and dueHere > 0 then
+						print(string.format("no alt server listed - camping, %s respawns in ~%s", tostring(want), fmtSec(dueHere)))
+					else
+						print(string.format("no alt server listed - scanning this server for %s", tostring(want)))
+					end
 				end
-			end
-
-			-- if THIS server is about to respawn our target and we're not dry-streaking elsewhere, camp it
-			if dueHere and dueHere > 0 and dueHere <= REJOIN_LEAD then
-				campStart = wnow - (CAMP_MAX - dueHere) -- start a camp that ends right when it spawns
-				print(string.format("camping this server - %s respawns in ~%s", tostring(want), fmtSec(dueHere)))
 			end
 		end
 	end
