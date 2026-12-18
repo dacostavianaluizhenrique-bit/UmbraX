@@ -446,8 +446,12 @@ if not DBU then print("WARN: no DragonBallUtils (owned read may fail)") end
 local have = ownedDict()
 print("owned: " .. ownedCount(have) .. "/7  [" .. ownedList(have) .. "]")
 if allOwned(have) then
-	print("already have all 7 - nothing to hunt")
-	return "complete"
+	if WISH_AFTER_FULL then
+		print("already have all 7 -> going straight to Shenron")
+	else
+		print("already have all 7 - nothing to hunt")
+		return "complete"
+	end
 end
 
 local skipSet = skip[game.JobId] or {}
